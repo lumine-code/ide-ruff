@@ -422,7 +422,7 @@ describe("Ruff project scanner", () => {
 
   it("uses the selected Ruff executable and never rewrites Python or notebook files", async () => {
     const serverPath =
-      process.env.RUFF_PATH || require("./helpers/server-resolver").findOnPath("ruff");
+      process.env.RUFF_PATH || (await require("./helpers/server-resolver").findOnPath("ruff"));
     if (!serverPath) {
       pending("Ruff is not installed");
       return;

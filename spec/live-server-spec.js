@@ -6,14 +6,17 @@ let main;
 const { findOnPath } = require("./helpers/server-resolver");
 const { LiveLspClient, fileUri } = require("./helpers/live-lsp-client");
 
-const serverPath = process.env.RUFF_PATH || findOnPath("ruff");
-const liveSuite = serverPath ? describe : () => {};
-
-liveSuite("ide-ruff native server", () => {
+describe("ide-ruff native server", () => {
+  let serverPath;
   let adapter, client, disposable, rootPath, formatEditor, projectionRegistration;
   let originalTimeout;
 
+  beforeAll(async () => {
+    serverPath = process.env.RUFF_PATH || (await findOnPath("ruff"));
+  });
+
   beforeEach(async () => {
+    if (!serverPath) pending("ruff is unavailable");
     jasmine.useRealClock();
     originalTimeout = jasmine.DEFAULT_TIMEOUT_INTERVAL;
     jasmine.DEFAULT_TIMEOUT_INTERVAL = 20000;
@@ -31,6 +34,7 @@ liveSuite("ide-ruff native server", () => {
   });
 
   afterEach(async () => {
+    if (!serverPath) return;
     formatEditor?.destroy();
     formatEditor = null;
     projectionRegistration?.dispose();
