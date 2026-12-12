@@ -509,7 +509,16 @@ describe("Ruff project scanner", () => {
             finding(args.find((arg) => arg.startsWith("--stdin-filename=")).slice(17)),
           ]),
     );
+    const allEditors = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
+    const lookup = spyOn(lumine.workspace, "getTextEditorsForPath").and.callThrough();
     await scanner.runScan(scanItems());
+    expect(allEditors).not.toHaveBeenCalled();
+    expect(
+      lookup.calls
+        .allArgs()
+        .filter(([, options]) => options?.exact)
+        .map(([file]) => file),
+    ).toEqual([first, openPath, second]);
     expect(closed).toEqual([first, second]);
     expect(maximum).toBe(1);
     expect(project).toHaveBeenCalled();
@@ -524,6 +533,38 @@ describe("Ruff project scanner", () => {
     expect(scanner.messages.length).toBe(3);
     expect(editor.getText()).toBe(source);
     service.dispose();
+  });
+
+  it("uses disk for a differently spelled IPython path while preserving the open editor", async () => {
+    const filePath = path.join(directory, "source.ipy");
+    const alias = directory + path.sep + "." + path.sep + "source.ipy";
+    await fs.writeFile(filePath, "from disk\n");
+    editor = await lumine.workspace.open(filePath);
+    editor.setText("unsaved\n");
+    const project = jasmine.createSpy("open projection");
+    const projectText = jasmine
+      .createSpy("disk projection")
+      .and.callFake(async (text) => projection(text));
+    const service = main.consumeIpythonSource({ isApplicable: () => true, project, projectText });
+    fakeRuff(() => "[]");
+    try {
+      expect(lumine.workspace.getTextEditorsForPath(alias)).toEqual([editor]);
+      await scanner.scanIpython(
+        alias,
+        "ruff",
+        [],
+        main.scanSettings(),
+        new AbortController().signal,
+      );
+      expect(project).not.toHaveBeenCalled();
+      expect(projectText).toHaveBeenCalledTimes(1);
+      const [text, options] = projectText.calls.first().args;
+      expect(text).toBe("from disk\n");
+      expect(options.filePath).toBe(alias);
+      expect(editor.getText()).toBe("unsaved\n");
+    } finally {
+      service.dispose();
+    }
   });
 
   it("maps projected codepoint positions and drops findings in protected source", () => {
