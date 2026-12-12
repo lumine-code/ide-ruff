@@ -180,11 +180,13 @@ describe("Ruff shared IPython projection", () => {
     const projection = snapshot();
     register(projection);
     const test = formattingSession();
+    const readSelections = spyOn(editor, "getSelectedBufferRanges").and.callThrough();
     const edits = await adapter.formatProjectedDocument(editor, projection, {
       method: "file",
       session: test.session,
       options: { tabSize: 4, insertSpaces: true },
     });
+    expect(readSelections).toHaveBeenCalledTimes(1);
     expect(edits.length).toBeGreaterThan(0);
     expect(edits.every((edit) => new Range([3, 0], [4, 0]).containsRange(edit.oldRange))).toBe(
       true,
@@ -323,5 +325,31 @@ describe("Ruff shared IPython projection", () => {
     ).toBeNull();
     expect(test.active()).toBe(0);
     expect(editor.getText()).toBe(projection.source);
+  });
+
+  it("keeps a queued request tied to the selections from its invocation", async () => {
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const test = formattingSession();
+    const context = { method: "file", session: test.session, options: {} };
+    const held = snapshot({
+      getFormattingBatch() {
+        entered.resolve();
+        return release.promise;
+      },
+    });
+    const prepare = jasmine.createSpy("prepare queued batch").and.resolveTo(null);
+    const queued = snapshot({ getFormattingBatch: prepare });
+    const first = adapter.formatProjectedDocument(editor, held, context);
+    await entered.promise;
+    const second = adapter.formatProjectedDocument(editor, queued, context);
+    editor.setSelectedBufferRange(new Range([3, 0], [3, 1]));
+    release.resolve(null);
+
+    expect(await first).toBeNull();
+    expect(await second).toBeNull();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(test.calls).toEqual([]);
+    expect(editor.getText()).toBe(queued.source);
   });
 });
