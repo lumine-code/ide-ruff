@@ -214,6 +214,25 @@ describe("Ruff shared IPython projection", () => {
     expect(editor.getText()).toBe("user content");
   });
 
+  it("discards a reply after an IPython file changes names and returns to the original path", async () => {
+    const projection = snapshot();
+    const original = editor.getPath();
+    const test = formattingSession(() => {
+      editor.getBuffer().setPath(original + ".moved");
+      editor.getBuffer().setPath(original);
+    });
+    expect(
+      await adapter.formatProjectedDocument(editor, projection, {
+        method: "file",
+        session: test.session,
+        options: {},
+      }),
+    ).toBeNull();
+    expect(test.active()).toBe(0);
+    expect(test.calls.at(-1).method).toBe("close");
+    expect(editor.getText()).toBe(projection.source);
+  });
+
   it("starts no temporary document when source changes during lazy block preparation", async () => {
     let release, started;
     const blocks = new Promise((resolve) => {

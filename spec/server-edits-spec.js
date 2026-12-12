@@ -61,7 +61,7 @@ describe("Ruff server edits", () => {
     expect(apply(source, [edit([0, 1], [0, 3], "😁")])).toBe("a😁\r\nb\n");
   });
 
-  it("keeps the safe atomic fallback for multiple edits", () => {
+  it("rejects an invalid multi-edit list as a whole", () => {
     const source = "first=1\nlast=2\n";
     expect(apply(source, [edit([0, 5], [0, 5], " "), edit([1, 4], [1, 4], " ")])).toBe(
       "first =1\nlast =2\n",
@@ -71,5 +71,26 @@ describe("Ruff server edits", () => {
     expect(apply(source, null)).toBe(source);
     expect(apply(source, [])).toBe(source);
     expect(apply(source, {})).toBeNull();
+  });
+
+  it("preserves insert order, adjacent replacements and exact mixed line endings", () => {
+    const edits = [
+      edit([2, 0], [2, 1], "C"),
+      edit([0, 1], [0, 1], "1"),
+      edit([0, 1], [0, 1], "2"),
+      edit([0, 1], [0, 3], "😀"),
+      edit([0, 3], [0, 4], "!"),
+      edit([1, 0], [1, 1], "B\n"),
+    ];
+    expect(apply("a😁.\r\nb\nc", Object.freeze(edits))).toBe("a12😀!\r\nB\n\nC");
+    expect(apply("a\nb\nc", [edit([0, 0], [2, 1], "x"), edit([1, 0], [1, 0], "y")])).toBeNull();
+  });
+
+  it("applies thousands of edits without constructing a text buffer", () => {
+    const rows = 4096;
+    const edits = Array.from({ length: rows }, (_, i) => edit([i, 1], [i, 2], " = ")).reverse();
+    const constructed = spyOn(TextBuffer.prototype, "setHistoryProvider").and.callThrough();
+    expect(apply("v=1\r\n".repeat(rows), edits)).toBe("v = 1\r\n".repeat(rows));
+    expect(constructed).not.toHaveBeenCalled();
   });
 });
