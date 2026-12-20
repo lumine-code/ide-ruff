@@ -171,7 +171,11 @@ async function prepareRuff({
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          "Expand-Archive -LiteralPath $env:LUMINE_RUFF_ARCHIVE -DestinationPath $env:LUMINE_RUFF_OUTPUT",
+          [
+            "$ErrorActionPreference = 'Stop'",
+            "Add-Type -AssemblyName System.IO.Compression.FileSystem",
+            "[System.IO.Compression.ZipFile]::ExtractToDirectory($env:LUMINE_RUFF_ARCHIVE, $env:LUMINE_RUFF_OUTPUT)",
+          ].join("; "),
         ],
         { env: { ...childEnv, LUMINE_RUFF_ARCHIVE: file, LUMINE_RUFF_OUTPUT: output } },
       );

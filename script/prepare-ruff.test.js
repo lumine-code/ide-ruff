@@ -156,6 +156,18 @@ for (const platform of ["linux", "win32"]) {
         calls.push({ command, args });
         assert.equal(options.env.GITHUB_TOKEN, undefined);
         if (args[0] === "--version") return { status: 0, stdout: `ruff ${VERSION}\n` };
+        if (platform === "win32") {
+          assert.deepEqual(args.slice(0, 3), ["-NoProfile", "-NonInteractive", "-Command"]);
+          assert.match(args[3], /\$ErrorActionPreference = 'Stop'/);
+          assert.match(args[3], /Add-Type -AssemblyName System\.IO\.Compression\.FileSystem/);
+          assert.match(
+            args[3],
+            /ZipFile\]::ExtractToDirectory\(\$env:LUMINE_RUFF_ARCHIVE, \$env:LUMINE_RUFF_OUTPUT\)/,
+          );
+          assert.doesNotMatch(args[3], /Expand-Archive/);
+          assert.equal(path.basename(options.env.LUMINE_RUFF_ARCHIVE), f.target.filename);
+          assert.equal(options.env.LUMINE_RUFF_OUTPUT, output);
+        }
         const binary = path.join(output, f.target.binary);
         fs.mkdirSync(path.dirname(binary), { recursive: true });
         fs.writeFileSync(binary, "native fixture");
