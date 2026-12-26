@@ -117,14 +117,13 @@ class LiveLspClient {
     );
   }
 
-  async registrationFor(method, timeout = 10000) {
-    const until = Date.now() + timeout;
-    do {
-      const registration = this.registrations.find((item) => item.method === method);
-      if (registration) return registration;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    } while (Date.now() < until);
-    throw new Error(`Ruff did not register ${method}; stderr: ${this.stderr}`);
+  registrationFor(method, timeout = 10000) {
+    return globalThis.conditionPromise(
+      () => this.registrations.find((item) => item.method === method),
+      () => "Ruff registration of " + method + "; stderr: " + this.stderr,
+      timeout,
+      25,
+    );
   }
 
   open(uri, text) {

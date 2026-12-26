@@ -557,7 +557,9 @@ describe("Ruff project scanner", () => {
     const alias = directory + path.sep + "." + path.sep + "source.ipy";
     await fs.writeFile(filePath, "from disk\n");
     editor = await lumine.workspace.open(filePath);
+    await editor.getBuffer().getFileWatchStartPromise();
     editor.setText("unsaved\n");
+    assert.equal(await fs.readFile(alias, "utf8"), "from disk\n");
     const project = mock.fn();
     const projectText = mock.fn(async (text) => projection(text));
     const service = main.consumeIpythonSource({ isApplicable: () => true, project, projectText });
