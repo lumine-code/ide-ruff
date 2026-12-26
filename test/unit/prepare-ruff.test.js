@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
 const test = require("node:test");
-const { VERSION, targetFor, downloadRuff, prepareRuff } = require("./prepare-ruff");
+const { VERSION, targetFor, downloadRuff, prepareRuff } = require("../../script/prepare-ruff");
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 function fixture(t, platform = "linux") {

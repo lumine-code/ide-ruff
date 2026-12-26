@@ -1,7 +1,10 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const fs = require("fs");
 const path = require("path");
 
-const root = path.join(__dirname, "..");
+const root = path.join(specDirectory, "..");
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 const pkg = JSON.parse(read("package.json"));
 const readme = read("README.md");
@@ -13,62 +16,63 @@ const readme = read("README.md");
 describe("ide-ruff package assets", () => {
   it("carries the same description in the manifest and the README", () => {
     const lines = readme.split(/\r?\n/);
-    expect(lines[0]).toBe(`# ${pkg.name}`);
-    expect(lines[1]).toBe("");
-    expect(lines[2]).toBe(pkg.description);
-    expect(pkg.description.endsWith(".")).toBe(true);
-    expect(pkg.description.length).toBeLessThan(80);
+    assert.equal(lines[0], `# ${pkg.name}`);
+    assert.equal(lines[1], "");
+    assert.equal(lines[2], pkg.description);
+    assert.equal(pkg.description.endsWith("."), true);
+    assert.ok(pkg.description.length < 80);
   });
 
   it("is published under lumine-code", () => {
-    expect(pkg.name).toBe("ide-ruff");
-    expect(pkg.author).toBe("lumine-code");
-    expect(pkg.repository).toBe("https://github.com/lumine-code/ide-ruff");
-    expect(pkg.bugs.url).toBe("https://github.com/lumine-code/ide-ruff/issues");
-    expect(pkg.license).toBe("MIT");
-    expect(read("LICENSE")).toContain("Copyright (c) 2026 lumine-code");
+    assert.equal(pkg.name, "ide-ruff");
+    assert.equal(pkg.author, "lumine-code");
+    assert.equal(pkg.repository, "https://github.com/lumine-code/ide-ruff");
+    assert.equal(pkg.bugs.url, "https://github.com/lumine-code/ide-ruff/issues");
+    assert.equal(pkg.license, "MIT");
+    assert.ok(read("LICENSE").includes("Copyright (c) 2026 lumine-code"));
   });
 
   it("has no legacy editor branding", () => {
     const sources = [readme, read("package.json"), read("lib/main.js"), read("lib/server.js")];
-    for (const source of sources) expect(source).not.toMatch(/\b(Atom|Pulsar|atom-ide)\b/);
+    for (const source of sources) assert.doesNotMatch(source, /\b(Atom|Pulsar|atom-ide)\b/);
   });
 
   it("keeps the README free of badges and keybindings", () => {
-    expect(readme).not.toMatch(/shields\.io|badge\.svg/);
-    expect(readme).not.toMatch(/keymap|keybinding|keystroke/i);
+    assert.doesNotMatch(readme, /shields\.io|badge\.svg/);
+    assert.doesNotMatch(readme, /keymap|keybinding|keystroke/i);
   });
 
   it("uses existing screenshots beneath Features", () => {
     const images = [...readme.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)];
-    expect(images.length).toBeGreaterThan(0);
+    assert.ok(images.length > 0);
     for (const image of images) {
-      expect(image.index).toBeGreaterThan(readme.indexOf("## Features"));
-      expect(image.index).toBeLessThan(readme.indexOf("## Installation"));
-      expect(fs.existsSync(path.join(root, image[1]))).toBe(true);
+      assert.ok(image.index > readme.indexOf("## Features"));
+      assert.ok(image.index < readme.indexOf("## Installation"));
+      assert.equal(fs.existsSync(path.join(root, image[1])), true);
     }
   });
 
   it("keeps keyword hygiene", () => {
-    expect(pkg.keywords.length).toBeGreaterThan(2);
-    expect(pkg.keywords.length).toBeLessThan(9);
+    assert.ok(pkg.keywords.length > 2);
+    assert.ok(pkg.keywords.length < 9);
     for (const keyword of pkg.keywords) {
-      expect(keyword).toBe(keyword.toLowerCase());
-      expect(keyword).not.toMatch(/\s/);
+      assert.equal(keyword, keyword.toLowerCase());
+      assert.doesNotMatch(keyword, /\s/);
       // A keyword contained in the package name is a wasted slot: the Install
       // tab already scores the name match higher.
-      expect(pkg.name.includes(keyword)).toBe(false);
+      assert.equal(pkg.name.includes(keyword), false);
     }
   });
 
   it("consumes the language-server service and ships no runtime dependencies", () => {
-    expect(pkg.consumedServices["ide"].versions["^1.0.0"]).toBe("consumeIde");
-    expect(pkg.providedServices["linter.provider"]).toBeUndefined();
-    expect(pkg.providedServices["background-tips.provider"].versions["1.0.0"]).toBe(
+    assert.equal(pkg.consumedServices["ide"].versions["^1.0.0"], "consumeIde");
+    assert.equal(pkg.providedServices["linter.provider"], undefined);
+    assert.equal(
+      pkg.providedServices["background-tips.provider"].versions["1.0.0"],
       "provideBackgroundTips",
     );
-    expect(pkg.dependencies).toBeUndefined();
-    expect(readme).toContain("- `ide`: consumed to");
+    assert.equal(pkg.dependencies, undefined);
+    assert.ok(readme.includes("- `ide`: consumed to"));
   });
 
   it("declares every setting the adapter reads, with no `order` keys", () => {
@@ -80,19 +84,19 @@ describe("ide-ruff package assets", () => {
           pkg.configSchema,
         );
     const used = [...read("lib/main.js").matchAll(/setting\("([A-Za-z.]+)"\)/g)].map((m) => m[1]);
-    expect(used.length).toBeGreaterThan(0);
+    assert.ok(used.length > 0);
     for (const keyPath of new Set(used))
-      expect(`${keyPath}: ${!!lookup(keyPath)}`).toBe(`${keyPath}: true`);
+      assert.equal(`${keyPath}: ${!!lookup(keyPath)}`, `${keyPath}: true`);
 
     const check = (entry, keyPath) => {
-      expect(`${keyPath}: ${entry.order}`).toBe(`${keyPath}: undefined`);
-      expect(typeof entry.description).toBe("string");
+      assert.equal(`${keyPath}: ${entry.order}`, `${keyPath}: undefined`);
+      assert.equal(typeof entry.description, "string");
       // `title`, `description`, `type`, then the rest. A leaf ends with its
       // `default`; a group has none and ends with the settings it holds.
       const keys = Object.keys(entry);
-      expect(`${keyPath}: ${keys.slice(0, 3)}`).toBe(`${keyPath}: title,description,type`);
+      assert.equal(`${keyPath}: ${keys.slice(0, 3)}`, `${keyPath}: title,description,type`);
       const last = entry.type === "object" ? "properties" : "default";
-      expect(`${keyPath}: ${keys[keys.length - 1]}`).toBe(`${keyPath}: ${last}`);
+      assert.equal(`${keyPath}: ${keys[keys.length - 1]}`, `${keyPath}: ${last}`);
       if (entry.type === "object")
         for (const [key, nested] of Object.entries(entry.properties))
           check(nested, `${keyPath}.${key}`);

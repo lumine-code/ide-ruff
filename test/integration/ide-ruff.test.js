@@ -1,8 +1,12 @@
-const { resolver, serverContext } = require("./helpers/server-resolver");
+const { describe, it, beforeEach, afterEach, mock } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const specDirectory = require("node:path").resolve(__dirname, "../../spec");
+const { resolver, serverContext } = require("../../spec/helpers/server-resolver");
 const path = require("path");
-const { resolveServer, configurationArgs, assetFor } = require("../lib/server");
+const { resolveServer, configurationArgs, assetFor } = require("../../lib/server");
 let main;
-const sourceTransform = require("../lib/source-transform");
+const sourceTransform = require("../../lib/source-transform");
 
 const registerAdapter = () => {
   let adapter;
@@ -19,32 +23,35 @@ const registerAdapter = () => {
 describe("ide-ruff server resolution", () => {
   it("prefers the configured path", async () => {
     const launch = await resolveServer(serverContext(), process.execPath);
-    expect(launch.command).toBe(process.execPath);
-    expect(launch.args).toEqual(["server"]);
+    assert.equal(launch.command, process.execPath);
+    assert.deepEqual(launch.args, ["server"]);
   });
-  it("resolves to null when ruff is nowhere on PATH", async () => {
-    spyOn(resolver, "select").and.resolveTo(null);
-    expect(await resolveServer(serverContext(), "")).toBeNull();
+  it("resolves to null when ruff is nowhere on PATH", async (t) => {
+    t.mock.method(resolver, "select", async () => null);
+    assert.equal(await resolveServer(serverContext(), ""), null);
   });
   it("names the exact release asset for each platform it supports", () => {
-    expect(assetFor({ platform: "win32", arch: "x64" })).toBe("ruff-x86_64-pc-windows-msvc.zip");
-    expect(assetFor({ platform: "darwin", arch: "arm64" })).toBe(
+    assert.equal(assetFor({ platform: "win32", arch: "x64" }), "ruff-x86_64-pc-windows-msvc.zip");
+    assert.equal(
+      assetFor({ platform: "darwin", arch: "arm64" }),
       "ruff-aarch64-apple-darwin.tar.gz",
     );
-    expect(assetFor({ platform: "linux", arch: "x64" })).toBe(
+    assert.equal(
+      assetFor({ platform: "linux", arch: "x64" }),
       "ruff-x86_64-unknown-linux-gnu.tar.gz",
     );
     // An unsupported platform says so rather than guessing a name.
-    expect(assetFor({ platform: "aix", arch: "ppc64" })).toBeNull();
+    assert.equal(assetFor({ platform: "aix", arch: "ppc64" }), null);
   });
   it("maps fix policy without weakening ordinary Python undefined-name checks", () => {
-    expect(
+    assert.deepEqual(
       configurationArgs({
         fixable: ["F401"],
         unfixable: ["B"],
       }),
-    ).toEqual(["--config", 'lint.fixable = ["F401"]', "--config", 'lint.unfixable = ["B"]']);
-    expect(configurationArgs({})).toEqual([]);
+      ["--config", 'lint.fixable = ["F401"]', "--config", 'lint.unfixable = ["B"]'],
+    );
+    assert.deepEqual(configurationArgs({}), []);
   });
 });
 
@@ -54,19 +61,19 @@ describe("ide-ruff adapter", () => {
     await textGrammarPackage.resourceLoadPromise;
     // Applies the configSchema, so the defaults the adapter reads are the ones
     // the manifest declares rather than a copy of them kept here.
-    main = (await lumine.packages.activatePackage(path.resolve(__dirname, ".."))).mainModule;
+    main = (await lumine.packages.activatePackage(path.resolve(specDirectory, ".."))).mainModule;
   });
   afterEach(async () => lumine.packages.deactivatePackage("ide-ruff"));
 
   it("registers with the language-server service", () => {
     const { adapter, disposable } = registerAdapter();
-    expect(adapter.id).toBe("ide-ruff");
-    expect(adapter.displayName).toBe("Ruff Language Server");
-    expect(adapter.grammarScopes).toEqual(["source.python", "source.python.ipy"]);
-    expect(adapter.languageId).toBe("python");
-    expect(adapter.sessionScope).toBe("project-root");
-    expect(adapter.settingsKeyPaths).toEqual(["ide-ruff"]);
-    expect(adapter.restartKeyPaths).toEqual([
+    assert.equal(adapter.id, "ide-ruff");
+    assert.equal(adapter.displayName, "Ruff Language Server");
+    assert.deepEqual(adapter.grammarScopes, ["source.python", "source.python.ipy"]);
+    assert.equal(adapter.languageId, "python");
+    assert.equal(adapter.sessionScope, "project-root");
+    assert.deepEqual(adapter.settingsKeyPaths, ["ide-ruff"]);
+    assert.deepEqual(adapter.restartKeyPaths, [
       "ide-ruff.serverPath",
       "ide-ruff.useNoqa",
       "ide-ruff.configuration",
@@ -95,11 +102,11 @@ describe("ide-ruff adapter", () => {
   it("launches `ruff server` in the resolution context's root", async () => {
     const { adapter, disposable } = registerAdapter();
     lumine.config.set("ide-ruff.serverPath", process.execPath);
-    const launch = await adapter.resolveServer(serverContext({ rootPath: __dirname }));
-    expect(launch.command).toBe(process.execPath);
-    expect(launch.args).toEqual(["server"]);
-    expect(launch.cwd).toBe(__dirname);
-    expect(launch.transport).toBe("stdio");
+    const launch = await adapter.resolveServer(serverContext({ rootPath: specDirectory }));
+    assert.equal(launch.command, process.execPath);
+    assert.deepEqual(launch.args, ["server"]);
+    assert.equal(launch.cwd, specDirectory);
+    assert.equal(launch.transport, "stdio");
     disposable.dispose();
   });
 
@@ -117,53 +124,53 @@ describe("ide-ruff adapter", () => {
     lumine.config.set("ide-ruff.format.backend", "uv");
 
     const { ruff } = adapter.getSettings();
-    expect(ruff.lineLength).toBe(120);
-    expect(ruff.fixAll).toBe(true);
-    expect(ruff.organizeImports).toBe(false);
-    expect(ruff.showSyntaxErrors).toBe(true);
-    expect(ruff.configurationPreference).toBe("filesystemFirst");
-    expect(ruff.logFile).toBe("/tmp/ruff.log");
-    expect(ruff.exclude).toEqual(["build"]);
-    expect(ruff.lint.select).toEqual(["E", "F"]);
-    expect(ruff.lint.extendSelect).toEqual(["B"]);
-    expect(ruff.lint.ignore).toEqual(["E501"]);
-    expect(ruff.codeAction.disableRuleComment.enable).toBe(false);
-    expect(ruff.codeAction.fixViolation.enable).toBe(true);
-    expect(ruff.format.backend).toBe("uv");
+    assert.equal(ruff.lineLength, 120);
+    assert.equal(ruff.fixAll, true);
+    assert.equal(ruff.organizeImports, false);
+    assert.equal(ruff.showSyntaxErrors, true);
+    assert.equal(ruff.configurationPreference, "filesystemFirst");
+    assert.equal(ruff.logFile, "/tmp/ruff.log");
+    assert.deepEqual(ruff.exclude, ["build"]);
+    assert.deepEqual(ruff.lint.select, ["E", "F"]);
+    assert.deepEqual(ruff.lint.extendSelect, ["B"]);
+    assert.deepEqual(ruff.lint.ignore, ["E501"]);
+    assert.equal(ruff.codeAction.disableRuleComment.enable, false);
+    assert.equal(ruff.codeAction.fixViolation.enable, true);
+    assert.equal(ruff.format.backend, "uv");
 
-    expect(adapter.getWorkspaceConfiguration).toBeUndefined();
+    assert.equal(adapter.getWorkspaceConfiguration, undefined);
     // The startup handshake carries the same settings, unwrapped.
-    expect(adapter.getInitializationOptions().settings.lineLength).toBe(120);
+    assert.equal(adapter.getInitializationOptions().settings.lineLength, 120);
     disposable.dispose();
   });
 
   it("omits the settings Ruff should take from its own configuration file", () => {
     const { adapter, disposable } = registerAdapter();
     const { ruff } = adapter.getSettings();
-    expect(ruff.lineLength).toBeUndefined();
-    expect(ruff.configuration).toBeUndefined();
-    expect(ruff.exclude).toBeUndefined();
-    expect(ruff.lint.select).toBeUndefined();
-    expect(ruff.lint.extendSelect).toBeUndefined();
-    expect(ruff.lint.ignore).toBeUndefined();
+    assert.equal(ruff.lineLength, undefined);
+    assert.equal(ruff.configuration, undefined);
+    assert.equal(ruff.exclude, undefined);
+    assert.equal(ruff.lint.select, undefined);
+    assert.equal(ruff.lint.extendSelect, undefined);
+    assert.equal(ruff.lint.ignore, undefined);
 
     lumine.config.set("ide-ruff.configuration", "/etc/ruff.toml");
-    expect(adapter.getSettings().ruff.configuration).toBe("/etc/ruff.toml");
+    assert.equal(adapter.getSettings().ruff.configuration, "/etc/ruff.toml");
     disposable.dispose();
   });
 
   it("keeps server linting and startup settings independent of diagnostic visibility", () => {
     const { adapter, disposable } = registerAdapter();
     const startup = adapter.getInitializationOptions();
-    expect(adapter.getSettings().ruff.lint.enable).toBe(true);
+    assert.equal(adapter.getSettings().ruff.lint.enable, true);
     lumine.config.set("ide-ruff.features.diagnostics", false);
-    expect(adapter.getSettings().ruff.lint.enable).toBe(true);
-    expect(adapter.getInitializationOptions()).toEqual(startup);
+    assert.equal(adapter.getSettings().ruff.lint.enable, true);
+    assert.deepEqual(adapter.getInitializationOptions(), startup);
     lumine.config.set("ide-ruff.features.diagnostics", true, {
       scopeSelector: ".source.python.ipy",
     });
-    expect(adapter.getSettings().ruff.lint.enable).toBe(true);
-    expect(adapter.getInitializationOptions()).toEqual(startup);
+    assert.equal(adapter.getSettings().ruff.lint.enable, true);
+    assert.deepEqual(adapter.getInitializationOptions(), startup);
     lumine.config.unset("ide-ruff.features.diagnostics", {
       scopeSelector: ".source.python.ipy",
     });
@@ -172,11 +179,11 @@ describe("ide-ruff adapter", () => {
 
   it("keeps switches that do not change synchronized text out of the restart contract", () => {
     const { adapter, disposable } = registerAdapter();
-    expect(adapter.restartKeyPaths).not.toContain("ide-ruff.features.hover");
-    expect(adapter.restartKeyPaths).not.toContain("ide-ruff.features.format");
-    expect(adapter.restartKeyPaths).not.toContain("ide-ruff.features.diagnostics");
-    expect(adapter.restartKeyPaths).toContain("ide-ruff.useNoqa");
-    expect(adapter.restartKeyPaths).not.toContain("ide-ruff.notifyWhenMissing");
+    assert.ok(!adapter.restartKeyPaths.includes("ide-ruff.features.hover"));
+    assert.ok(!adapter.restartKeyPaths.includes("ide-ruff.features.format"));
+    assert.ok(!adapter.restartKeyPaths.includes("ide-ruff.features.diagnostics"));
+    assert.ok(adapter.restartKeyPaths.includes("ide-ruff.useNoqa"));
+    assert.ok(!adapter.restartKeyPaths.includes("ide-ruff.notifyWhenMissing"));
     disposable.dispose();
   });
 
@@ -184,8 +191,8 @@ describe("ide-ruff adapter", () => {
     // Verified against the server's own initialize response: Ruff is a linter
     // and a formatter, so there is nothing to switch for completions,
     // navigation, symbols, inlay hints, code lens or semantic tokens.
-    const { configSchema } = require("../package.json");
-    expect(Object.keys(configSchema.features.properties)).toEqual([
+    const { configSchema } = require("../../package.json");
+    assert.deepEqual(Object.keys(configSchema.features.properties), [
       "diagnostics",
       "hover",
       "format",
@@ -211,21 +218,26 @@ describe("ide-ruff adapter", () => {
       isPythonPosition: () => true,
       mapEdits: (edits) => edits,
     });
-    const project = jasmine.createSpy("project").and.resolveTo(snapshot);
+    const project = mock.fn(async () => snapshot);
     const provider = main.consumeIpythonSource({ isApplicable: () => true, project });
     const projection = await adapter.getDocumentProjection(editor);
     const transformed = projection.text;
 
-    expect(transformed).not.toContain("noqa");
-    expect(transformed).not.toContain("%timeit");
-    expect(transformed).not.toContain("value?");
-    expect(projection.mapEdits([{ oldRange: {}, newText: transformed }])[0].newText).toBe(
+    assert.ok(!transformed.includes("noqa"));
+    assert.ok(!transformed.includes("%timeit"));
+    assert.ok(!transformed.includes("value?"));
+    assert.equal(
+      projection.mapEdits([{ oldRange: {}, newText: transformed }])[0].newText,
       snapshot.text,
     );
-    expect(project).toHaveBeenCalledWith(editor, { signal: undefined });
+    assert.ok(
+      project.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [editor, { signal: undefined }]),
+      ),
+    );
 
     const pythonSource = "%timeit range(10)\n";
-    expect(
+    assert.equal(
       adapter.transformDocumentText(pythonSource, {
         editor: {
           getGrammar: () => ({ scopeName: "source.python" }),
@@ -234,7 +246,8 @@ describe("ide-ruff adapter", () => {
           }),
         },
       }),
-    ).toBe(pythonSource);
+      pythonSource,
+    );
     provider.dispose();
     disposable.dispose();
   });
@@ -247,14 +260,13 @@ describe("ide-ruff adapter", () => {
       getPath: () => "mixed.ipy",
       scopeDescriptorForBufferPosition: () => ({ getScopesArray: () => ["source.python"] }),
     };
-    expect(adapter.needsDocumentTransform(editor)).toBe(false);
-    expect(adapter.isFeatureAvailable("format", editor)).toBe(true);
-    expect(adapter.transformDocumentText("value = 1\n", { editor })).toBe("value = 1\n");
+    assert.equal(adapter.needsDocumentTransform(editor), false);
+    assert.equal(adapter.isFeatureAvailable("format", editor), true);
+    assert.equal(adapter.transformDocumentText("value = 1\n", { editor }), "value = 1\n");
     disposable.dispose();
   });
 
   it("provides the IDE ownership contract for Python noqa projections and rejects stale syntax", async () => {
-    jasmine.useRealClock();
     await lumine.packages.activatePackage("language-python");
     const { adapter, disposable } = registerAdapter();
     lumine.config.set("ide-ruff.useNoqa", false);
@@ -266,27 +278,27 @@ describe("ide-ruff adapter", () => {
     );
     try {
       const projection = await adapter.getDocumentProjection(editor);
-      expect(projection.text.split("\n")[0]).toBe('value = "# noqa"');
-      expect(projection.text.split("\n")[1]).not.toContain("noqa");
-      expect(projection.ownsPosition([1, 2])).toBeTrue();
-      expect(
+      assert.equal(projection.text.split("\n")[0], 'value = "# noqa"');
+      assert.ok(!projection.text.split("\n")[1].includes("noqa"));
+      assert.equal(projection.ownsPosition([1, 2]), true);
+      assert.equal(
         projection.ownsRange([
           [1, 0],
           [1, 6],
         ]),
-      ).toBeTrue();
+        true,
+      );
       editor.insertText("# changed\n");
-      expect(projection.isCurrent()).toBeFalse();
-      expect(projection.ownsPosition([1, 2])).toBeFalse();
-      expect(projection.mapEdits([])).toBeNull();
+      assert.equal(projection.isCurrent(), false);
+      assert.equal(projection.ownsPosition([1, 2]), false);
+      assert.equal(projection.mapEdits([]), null);
     } finally {
       editor.destroy();
       disposable.dispose();
     }
   });
 
-  it("declines unavailable Python syntax before copying source and resumes its Noqa projection", async () => {
-    jasmine.useRealClock();
+  it("declines unavailable Python syntax before copying source and resumes its Noqa projection", async (t) => {
     await lumine.packages.activatePackage("language-python");
     const { adapter, disposable } = registerAdapter();
     lumine.config.set("ide-ruff.useNoqa", false);
@@ -294,25 +306,26 @@ describe("ide-ruff adapter", () => {
     editor.setGrammar(lumine.grammars.grammarForScopeName("source.python"));
     editor.setText("import os # noqa: F401\n");
     await editor.whenGrammarSettled();
-    const availability = jasmine.createSpy("availability").and.returnValue({
+    const result = {
       available: false,
       reason: "failure",
-    });
+    };
+    const availability = mock.fn(() => result);
     Object.defineProperty(editor, "getSyntaxAvailability", { value: availability });
-    const read = spyOn(editor, "getText").and.callThrough();
+    const read = t.mock.method(editor, "getText");
     try {
-      expect(await adapter.getDocumentProjection(editor)).toBeNull();
-      expect(read).not.toHaveBeenCalled();
-      availability.and.returnValue({ available: true });
-      expect((await adapter.getDocumentProjection(editor)).text).not.toContain("noqa");
+      assert.equal(await adapter.getDocumentProjection(editor), null);
+      assert.equal(read.mock.callCount(), 0);
+      const result = { available: true };
+      availability.mock.mockImplementation(() => result);
+      assert.ok(!(await adapter.getDocumentProjection(editor)).text.includes("noqa"));
     } finally {
       editor.destroy();
       disposable.dispose();
     }
   });
 
-  it("retires a Noqa projection waiting for grammar through None and immediate restoration", async () => {
-    jasmine.useRealClock();
+  it("retires a Noqa projection waiting for grammar through None and immediate restoration", async (t) => {
     await lumine.packages.activatePackage("language-python");
     const { adapter, disposable } = registerAdapter();
     lumine.config.set("ide-ruff.useNoqa", false);
@@ -322,19 +335,18 @@ describe("ide-ruff adapter", () => {
     editor.setText("import os # noqa: F401\n");
     await editor.whenGrammarSettled();
     let finish;
-    const settled = spyOn(editor, "whenGrammarSettled").and.returnValue(
-      new Promise((resolve) => (finish = resolve)),
-    );
-    const read = spyOn(editor, "getText").and.callThrough();
+    const whenGrammarSettledResult = new Promise((resolve) => (finish = resolve));
+    const settled = t.mock.method(editor, "whenGrammarSettled", () => whenGrammarSettledResult);
+    const read = t.mock.method(editor, "getText");
     try {
       const pending = adapter.getDocumentProjection(editor);
       editor.setGrammar(lumine.grammars.nullGrammar);
       editor.setGrammar(grammar);
       finish(true);
-      expect(await pending).toBeNull();
-      expect(read).not.toHaveBeenCalled();
-      settled.and.callThrough();
-      expect((await adapter.getDocumentProjection(editor)).text).not.toContain("noqa");
+      assert.equal(await pending, null);
+      assert.equal(read.mock.callCount(), 0);
+      settled.mock.restore();
+      assert.ok(!(await adapter.getDocumentProjection(editor)).text.includes("noqa"));
     } finally {
       editor.destroy();
       disposable.dispose();
@@ -348,9 +360,9 @@ describe("ide-ruff adapter", () => {
       getRootScopeDescriptor: () => ({ getScopesArray: () => scopes }),
       getPath: () => "mixed.ipy",
     });
-    expect(adapter.needsDocumentTransform(scoped(["source.python"]))).toBe(false);
-    expect(adapter.needsDocumentTransform(scoped(["source.python.ipy"]))).toBe(true);
-    expect(adapter.needsDocumentTransform({ getPath: () => "mixed.ipy" })).toBe(true);
+    assert.equal(adapter.needsDocumentTransform(scoped(["source.python"])), false);
+    assert.equal(adapter.needsDocumentTransform(scoped(["source.python.ipy"])), true);
+    assert.equal(adapter.needsDocumentTransform({ getPath: () => "mixed.ipy" }), true);
     disposable.dispose();
   });
 });
@@ -358,7 +370,7 @@ describe("ide-ruff adapter", () => {
 describe("ide-ruff source transforms", () => {
   it("leaves text untouched when no transformation is requested", () => {
     const source = "import os  # noqa: F401\n%timeit os.getcwd()\n";
-    expect(sourceTransform.transform(source, { maskMagic: false, useNoqa: true })).toBe(source);
+    assert.equal(sourceTransform.transform(source, { maskMagic: false, useNoqa: true }), source);
   });
 
   it("does not hide noqa-shaped text outside a comment scope", () => {
@@ -368,9 +380,9 @@ describe("ide-ruff source transforms", () => {
       useNoqa: false,
       isComment: ([row]) => row === 1,
     });
-    expect(transformed).toContain('"# noqa: F401"');
-    expect(transformed).not.toContain("import os  # noqa");
-    expect(sourceTransform.restoreNoqa(transformed)).toBe(source);
+    assert.ok(transformed.includes('"# noqa: F401"'));
+    assert.ok(!transformed.includes("import os  # noqa"));
+    assert.equal(sourceTransform.restoreNoqa(transformed), source);
   });
 
   it("leaves magic-looking text alone because only the AST provider classifies IPython", () => {
@@ -380,6 +392,6 @@ describe("ide-ruff source transforms", () => {
       useNoqa: true,
     });
 
-    expect(transformed).toBe(source);
+    assert.equal(transformed, source);
   });
 });

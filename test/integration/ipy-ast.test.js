@@ -1,3 +1,6 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const path = require("path");
 const { Range, TextBuffer } = require("lumine");
 
@@ -6,13 +9,13 @@ describe("Ruff adapter with the real IPython AST projection", () => {
   beforeEach(async () => {
     const textGrammarPackage = await lumine.packages.activatePackage("language-text");
     await textGrammarPackage.resourceLoadPromise;
-    jasmine.useRealClock();
+
     await lumine.packages.activatePackage("language-ipython");
     const formatPackage = await lumine.packages.activatePackage("code-format");
     ({ applyEdits: applyFormatResult } = require(
       path.join(formatPackage.path, "lib", "apply-edits"),
     ));
-    main = (await lumine.packages.activatePackage(path.resolve(__dirname, ".."))).mainModule;
+    main = (await lumine.packages.activatePackage(path.resolve(specDirectory, ".."))).mainModule;
     registration = main.consumeIpythonSource(
       lumine.packages.getActivePackage("language-ipython").mainModule.provideIPythonSource(),
     );
@@ -38,14 +41,14 @@ describe("Ruff adapter with the real IPython AST projection", () => {
   it("shares the real Python-only text and restores magics through safe formatting blocks", async () => {
     const source = editor.getText();
     const projection = await adapter.getDocumentProjection(editor);
-    expect(projection.text).toContain("value=1");
+    assert.ok(projection.text.includes("value=1"));
     for (const hidden of ["raw <", "%%time", "%pwd", "echo 'foreign'"])
-      expect(projection.text).not.toContain(hidden);
+      assert.ok(!projection.text.includes(hidden));
     let current,
       active = 0,
       maximum = 0;
     const session = {
-      rootPath: path.resolve(__dirname),
+      rootPath: path.resolve(specDirectory),
       async withTemporaryDocument(item, callback) {
         current = item;
         active++;
@@ -74,21 +77,22 @@ describe("Ruff adapter with the real IPython AST projection", () => {
       session,
       options: {},
     });
-    expect(edits.length).toBeGreaterThan(0);
-    expect(maximum).toBe(1);
-    expect(active).toBe(0);
+    assert.ok(edits.length > 0);
+    assert.equal(maximum, 1);
+    assert.equal(active, 0);
     for (const edit of edits.sort((a, b) => b.oldRange.start.compare(a.oldRange.start)))
       editor.setTextInBufferRange(edit.oldRange, edit.newText);
-    expect(editor.getText()).toBe(source.replace("value=1", "value = 1"));
+    assert.equal(editor.getText(), source.replace("value=1", "value = 1"));
   });
   it("rejects an edit that crosses a protected magic header", async () => {
     const projection = await adapter.getDocumentProjection(editor);
-    expect(
+    assert.equal(
       projection.mapEdits([{ oldRange: new Range([3, 0], [4, 7]), newText: "value = 2" }]),
-    ).toBeNull();
+      null,
+    );
   });
 
-  it("formats 1000 code cells in one temporary document and one backend request", async () => {
+  it("formats 1000 code cells in one temporary document and one backend request", async (t) => {
     const source = Array.from(
       { length: 1000 },
       (_, index) => `# %% Cell ${index}\nvalue_${index}=1\n`,
@@ -100,7 +104,7 @@ describe("Ruff adapter with the real IPython AST projection", () => {
       opened = 0,
       requests = 0;
     const session = {
-      rootPath: path.resolve(__dirname),
+      rootPath: path.resolve(specDirectory),
       async withTemporaryDocument(item, callback) {
         opened++;
         current = item;
@@ -120,21 +124,21 @@ describe("Ruff adapter with the real IPython AST projection", () => {
         ];
       },
     };
-    const nativeDiff = spyOn(TextBuffer.prototype, "getChangesToText").and.callThrough();
+    const nativeDiff = t.mock.method(TextBuffer.prototype, "getChangesToText");
     const edits = await adapter.formatProjectedDocument(editor, projection, {
       method: "file",
       session,
       options: {},
     });
-    expect(opened).toBe(1);
-    expect(requests).toBe(1);
-    expect(nativeDiff).not.toHaveBeenCalled();
-    expect(new Set(edits.edits.map((edit) => edit.oldRange.start.row)).size).toBe(1000);
-    const replacement = spyOn(editor, "setText").and.callThrough();
+    assert.equal(opened, 1);
+    assert.equal(requests, 1);
+    assert.equal(nativeDiff.mock.callCount(), 0);
+    assert.equal(new Set(edits.edits.map((edit) => edit.oldRange.start.row)).size, 1000);
+    const replacement = t.mock.method(editor, "setText");
     applyFormatResult(editor, edits);
-    expect(replacement).toHaveBeenCalledTimes(1);
+    assert.equal(replacement.mock.callCount(), 1);
     await editor.whenGrammarSettled();
-    expect(editor.getText()).toBe(source.replaceAll("=1", " = 1"));
+    assert.equal(editor.getText(), source.replaceAll("=1", " = 1"));
   });
 
   it("formats canonical Python on the existing host and rejects protected or stale responses", async () => {
@@ -143,7 +147,7 @@ describe("Ruff adapter with the real IPython AST projection", () => {
     await editor.whenGrammarSettled();
     const projection = await adapter.getDocumentProjection(editor),
       uri = "file:///canonical-host.ipy";
-    expect(projection.isIdentity).toBe(true);
+    assert.equal(projection.isIdentity, true);
     const calls = [];
     let response = source.replaceAll("=", " = "),
       changeSelection = false;
@@ -168,28 +172,30 @@ describe("Ruff adapter with the real IPython AST projection", () => {
       uri,
       options: {},
     });
-    expect(calls).toEqual([{ method: "textDocument/formatting", uri }]);
-    expect(result.text).toBe(response);
+    assert.deepEqual(calls, [{ method: "textDocument/formatting", uri }]);
+    assert.equal(result.text, response);
     response = response.replace("# %% One", "# %% Changed");
-    expect(
+    assert.equal(
       await adapter.formatProjectedDocument(editor, projection, {
         method: "file",
         session,
         uri,
         options: {},
       }),
-    ).toBeNull();
+      null,
+    );
     response = source.replaceAll("=", " = ");
     changeSelection = true;
-    expect(
+    assert.equal(
       await adapter.formatProjectedDocument(editor, projection, {
         method: "file",
         session,
         uri,
         options: {},
       }),
-    ).toBeNull();
-    expect(editor.getText()).toBe(source);
+      null,
+    );
+    assert.equal(editor.getText(), source);
   });
 
   it("keeps changed wire/noqa text and partial requests on guarded temporary formatting", async () => {
@@ -209,19 +215,20 @@ describe("Ruff adapter with the real IPython AST projection", () => {
         return callback("file:///temporary.ipy?format");
       },
       async request(method, params) {
-        expect(params.textDocument.uri).toBe("file:///temporary.ipy?format");
+        assert.equal(params.textDocument.uri, "file:///temporary.ipy?format");
         return [];
       },
     };
-    expect(
+    assert.notEqual(
       await adapter.formatProjectedDocument(editor, wireChanged, {
         method: "file",
         session,
         uri: "file:///host.ipy",
         options: {},
       }),
-    ).not.toBeNull();
-    expect(
+      null,
+    );
+    assert.notEqual(
       await adapter.formatProjectedDocument(editor, projection, {
         method: "range",
         range: new Range([1, 0], [1, 7]),
@@ -229,12 +236,13 @@ describe("Ruff adapter with the real IPython AST projection", () => {
         uri: "file:///host.ipy",
         options: {},
       }),
-    ).not.toBeNull();
-    expect(opened).toBe(2);
+      null,
+    );
+    assert.equal(opened, 2);
     const original = editor.getText();
     const aborted = new AbortController();
     aborted.abort();
-    expect(
+    assert.equal(
       await adapter.formatProjectedDocument(editor, projection, {
         method: "file",
         session,
@@ -242,12 +250,13 @@ describe("Ruff adapter with the real IPython AST projection", () => {
         options: {},
         signal: aborted.signal,
       }),
-    ).toBeNull();
-    expect(opened).toBe(2);
-    expect(editor.getText()).toBe(original);
+      null,
+    );
+    assert.equal(opened, 2);
+    assert.equal(editor.getText(), original);
   });
 
-  it("preserves guarded multiple reversed selections when applying Python-only edits", async () => {
+  it("preserves guarded multiple reversed selections when applying Python-only edits", async (t) => {
     const source = "#%% One\r\nfirst=1; chosen=2\r\n#%% Two\r\nother=3\r\n";
     editor.setText(source);
     await editor.whenGrammarSettled();
@@ -257,7 +266,7 @@ describe("Ruff adapter with the real IPython AST projection", () => {
     const projection = await adapter.getDocumentProjection(editor);
     let document;
     const session = {
-      rootPath: path.resolve(__dirname),
+      rootPath: path.resolve(specDirectory),
       async withTemporaryDocument(item, callback) {
         document = item;
         return callback(item.uri);
@@ -275,23 +284,23 @@ describe("Ruff adapter with the real IPython AST projection", () => {
         ];
       },
     };
-    const diff = spyOn(TextBuffer.prototype, "getChangesToText").and.callThrough();
+    const diff = t.mock.method(TextBuffer.prototype, "getChangesToText");
     const edits = await adapter.formatProjectedDocument(editor, projection, {
       method: "file",
       session,
       options: {},
     });
-    expect(diff).toHaveBeenCalledTimes(1);
+    assert.equal(diff.mock.callCount(), 1);
     applyFormatResult(editor, edits);
-    expect(editor.getSelections().map((selection) => selection.getText())).toEqual([
-      "#%% One",
-      "chosen ",
-    ]);
-    expect(editor.getSelections()[1].isReversed()).toBe(true);
-    expect(editor.getText()).toBe(source.replaceAll("=", " = "));
+    assert.deepEqual(
+      editor.getSelections().map((selection) => selection.getText()),
+      ["#%% One", "chosen "],
+    );
+    assert.equal(editor.getSelections()[1].isReversed(), true);
+    assert.equal(editor.getText(), source.replaceAll("=", " = "));
     editor.undo();
-    expect(editor.getText()).toBe(source);
+    assert.equal(editor.getText(), source);
     editor.redo();
-    expect(editor.getText()).toBe(source.replaceAll("=", " = "));
+    assert.equal(editor.getText(), source.replaceAll("=", " = "));
   });
 });

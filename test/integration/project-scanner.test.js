@@ -1,4 +1,8 @@
-const { resolver } = require("./helpers/server-resolver");
+const { describe, beforeEach, mock, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
+const specDirectory = require("node:path").resolve(__dirname, "../../spec");
+const { resolver } = require("../../spec/helpers/server-resolver");
 const fs = require("fs").promises;
 const path = require("path");
 const os = require("os");
@@ -6,20 +10,21 @@ const { Point } = require("lumine");
 
 describe("Ruff project scanner", () => {
   let main, scanner, directory, delegate, registration, editor, resolverRegistration;
-  beforeEach(async () => {
+  beforeEach(async (t) => {
     const textGrammarPackage = await lumine.packages.activatePackage("language-text");
     await textGrammarPackage.resourceLoadPromise;
-    jasmine.useRealClock();
-    main = (await lumine.packages.activatePackage(path.resolve(__dirname, ".."))).mainModule;
+
+    main = (await lumine.packages.activatePackage(path.resolve(specDirectory, ".."))).mainModule;
     directory = await fs.mkdtemp(path.join(os.tmpdir(), "ide-ruff-scan-"));
     delegate = {
-      dispose: jasmine.createSpy("dispose delegate"),
-      setAllMessages: jasmine.createSpy("publish"),
+      dispose: mock.fn(),
+      setAllMessages: mock.fn(),
     };
     registration = main.consumeLinterRegistry(() => delegate);
-    delegate.setAllMessages.calls.reset();
+    delegate.setAllMessages.mock.resetCalls();
     scanner = main.ensureProjectScanner();
-    spyOn(main, "resolveScanServer").and.resolveTo({ command: "ruff" });
+    const resolveScanServerResult = { command: "ruff" };
+    t.mock.method(main, "resolveScanServer", async () => resolveScanServerResult);
   });
   afterEach(async () => {
     editor?.destroy();
@@ -42,58 +47,62 @@ describe("Ruff project scanner", () => {
         [lumine.grammars.nullGrammar.scopeName]: ["py"],
       });
       await scanner.runScan(scanItems());
-      expect(calls.length).toBe(1);
+      assert.equal(calls.length, 1);
       editor = await lumine.workspace.open(filePath);
       lumine.grammars.assignGrammar(editor, lumine.grammars.grammarForScopeName("text.plain"));
       await scanner.runScan(scanItems());
-      expect(calls.length).toBe(3);
-      expect(calls.at(-1).args).toContain(filePath);
+      assert.equal(calls.length, 3);
+      assert.ok(calls.at(-1).args.includes(filePath));
     } finally {
       if (previous === undefined) lumine.config.unset("core.customFileTypes");
       else lumine.config.set("core.customFileTypes", previous);
     }
   });
 
-  it("uses the client's resolver for the scanner's managed executable", async () => {
-    main.resolveScanServer.and.callThrough();
+  it("uses the client's resolver for the scanner's managed executable", async (t) => {
+    main.resolveScanServer.mock.restore();
     const managed = { binaryPath: process.execPath, version: "test-version" };
-    const managedServer = jasmine.createSpy("managed installation").and.returnValue(managed);
-    const getServerResolver = jasmine.createSpy("get resolver").and.returnValue(resolver);
+    const managedServer = mock.fn(() => managed);
+    const getServerResolver = mock.fn(() => resolver);
     const edge = main.consumeIde({
       registerAdapter: () => ({ dispose() {} }),
       getServerResolver,
       managedServer,
     });
-    spyOn(resolver, "select").and.resolveTo({
+    const selectResult = {
       path: process.execPath,
       kind: "executable",
       source: "managed",
       version: managed.version,
-    });
+    };
+    t.mock.method(resolver, "select", async () => selectResult);
     try {
-      expect(await main.resolveScanServer()).toEqual({
+      assert.deepEqual(await main.resolveScanServer(), {
         command: process.execPath,
         args: ["server"],
         version: managed.version,
       });
-      expect(getServerResolver).toHaveBeenCalledTimes(1);
-      expect(managedServer).not.toHaveBeenCalled();
-      const request = resolver.select.calls.mostRecent().args[0];
-      expect(await request.managed()).toEqual({
+      assert.equal(getServerResolver.mock.callCount(), 1);
+      assert.equal(managedServer.mock.callCount(), 0);
+      const request = resolver.select.mock.calls.at(-1).arguments[0];
+      assert.deepEqual(await request.managed(), {
         path: managed.binaryPath,
         version: managed.version,
       });
-      expect(managedServer).toHaveBeenCalledOnceWith("ide-ruff");
+      assert.deepEqual(
+        managedServer.mock.calls.map((call) => call.arguments),
+        [["ide-ruff"]],
+      );
     } finally {
       edge.dispose();
     }
   });
 
   it("uses a configured scanner executable without reading a damaged managed installation", async () => {
-    main.resolveScanServer.and.callThrough();
-    const managedServer = jasmine
-      .createSpy("managed installation")
-      .and.throwError("Damaged installation");
+    main.resolveScanServer.mock.restore();
+    const managedServer = mock.fn(() => {
+      throw new Error("Damaged installation");
+    });
     resolverRegistration = main.consumeIde({
       registerAdapter: () => ({ dispose() {} }),
       getServerResolver: () => resolver,
@@ -101,33 +110,36 @@ describe("Ruff project scanner", () => {
     });
     lumine.config.set("ide-ruff.serverPath", process.execPath);
     const launch = await main.resolveScanServer();
-    expect(launch.command).toBe(process.execPath);
-    expect(managedServer).not.toHaveBeenCalled();
+    assert.equal(launch.command, process.execPath);
+    assert.equal(managedServer.mock.callCount(), 0);
   });
 
   it("reports managed corruption when the scanner has no configured executable", async () => {
-    main.resolveScanServer.and.callThrough();
-    const managedServer = jasmine
-      .createSpy("managed installation")
-      .and.throwError("Damaged installation");
+    main.resolveScanServer.mock.restore();
+    const managedServer = mock.fn(() => {
+      throw new Error("Damaged installation");
+    });
     resolverRegistration = main.consumeIde({
       registerAdapter: () => ({ dispose() {} }),
       getServerResolver: () => resolver,
       managedServer,
     });
     lumine.config.set("ide-ruff.serverPath", "");
-    await expectAsync(main.resolveScanServer()).toBeRejectedWithError("Damaged installation");
-    expect(managedServer).toHaveBeenCalledOnceWith("ide-ruff");
+    await assert.rejects(main.resolveScanServer(), { message: "Damaged installation" });
+    assert.deepEqual(
+      managedServer.mock.calls.map((call) => call.arguments),
+      [["ide-ruff"]],
+    );
   });
 
-  it("explains a missing client before trying a project scan", async () => {
-    main.resolveScanServer.and.callThrough();
+  it("explains a missing client before trying a project scan", async (t) => {
+    main.resolveScanServer.mock.restore();
     main.ide = null;
-    spyOn(lumine.notifications, "addWarning");
-    expect(await main.resolveScanServer()).toBeNull();
-    const [title, options] = lumine.notifications.addWarning.calls.mostRecent().args;
-    expect(title).toBe("Ruff requires ide");
-    expect(options.detail).toContain("Enable ide");
+    t.mock.method(lumine.notifications, "addWarning", () => {});
+    assert.equal(await main.resolveScanServer(), null);
+    const [title, options] = lumine.notifications.addWarning.mock.calls.at(-1).arguments;
+    assert.equal(title, "Ruff requires ide");
+    assert.ok(options.detail.includes("Enable ide"));
   });
 
   const finding = (filename, extras = {}) => ({
@@ -146,7 +158,7 @@ describe("Ruff project scanner", () => {
       fromCodePointPosition: (point) => point,
       fromServerRange: (range) => range,
       isPythonRange: (range) => range.start.row === 3,
-      dispose: jasmine.createSpy("dispose projection"),
+      dispose: mock.fn(),
       ...extras,
     };
   }
@@ -202,24 +214,28 @@ describe("Ruff project scanner", () => {
         : JSON.stringify([finding(python), finding(notebook, { cell: 2 })]),
     );
     await scanner.runScan(scanItems());
-    expect(calls.length).toBe(2);
-    expect(calls[1].args).toContain(python);
-    expect(calls[1].args).toContain(notebook);
-    expect(calls[1].args).toContain("--no-fix");
-    expect(calls[1].args).toContain("--no-fix-only");
-    expect(calls[1].args).toContain("--ignore-noqa");
-    expect(calls[1].args).toContain('lint.select = ["F"]');
-    expect(calls[1].args).toContain('lint.extend-select = ["B"]');
-    expect(calls[1].args).toContain('lint.ignore = ["F401"]');
-    expect(calls[1].args).toContain("line-length = 110");
-    expect(calls[1].args).toContain(path.join(directory, "ruff.toml"));
-    expect(scanner.messages.length).toBe(2);
-    expect(scanner.messages[1].location.cell).toBe(2);
-    expect(scanner.notebookSnapshots.get(notebook)).toBe(await fs.readFile(notebook, "utf8"));
-    expect(delegate.setAllMessages).toHaveBeenCalledWith(
-      scanner.messages,
-      { showProjectView: true },
-      scanner.notebookSnapshots,
+    assert.equal(calls.length, 2);
+    assert.ok(calls[1].args.includes(python));
+    assert.ok(calls[1].args.includes(notebook));
+    assert.ok(calls[1].args.includes("--no-fix"));
+    assert.ok(calls[1].args.includes("--no-fix-only"));
+    assert.ok(calls[1].args.includes("--ignore-noqa"));
+    assert.ok(calls[1].args.includes('lint.select = ["F"]'));
+    assert.ok(calls[1].args.includes('lint.extend-select = ["B"]'));
+    assert.ok(calls[1].args.includes('lint.ignore = ["F401"]'));
+    assert.ok(calls[1].args.includes("line-length = 110"));
+    assert.ok(calls[1].args.includes(path.join(directory, "ruff.toml")));
+    assert.equal(scanner.messages.length, 2);
+    assert.equal(scanner.messages[1].location.cell, 2);
+    assert.equal(scanner.notebookSnapshots.get(notebook), await fs.readFile(notebook, "utf8"));
+    assert.ok(
+      delegate.setAllMessages.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [
+          scanner.messages,
+          { showProjectView: true },
+          scanner.notebookSnapshots,
+        ]),
+      ),
     );
   });
 
@@ -240,16 +256,16 @@ describe("Ruff project scanner", () => {
       ]),
       main.scanSettings(),
     );
-    expect(messages.length).toBe(2);
-    expect(messages[0].location.position).toEqual([
+    assert.equal(messages.length, 2);
+    assert.deepEqual(messages[0].location.position, [
       [0, 13],
       [0, 25],
     ]);
-    expect(messages[1].location.position).toEqual([
+    assert.deepEqual(messages[1].location.position, [
       [0, 13],
       [0, 25],
     ]);
-    expect(messages[1].location.cell).toBe(2);
+    assert.equal(messages[1].location.cell, 2);
   });
 
   it("maps streamed Python and notebook CR diagnostics to physical LF buffer positions", async () => {
@@ -278,21 +294,24 @@ describe("Ruff project scanner", () => {
           ]),
     );
     await scanner.runScan(scanItems());
-    expect(scanner.messages.length).toBe(4);
+    assert.equal(scanner.messages.length, 4);
     for (const file of [python, notebook]) {
       const messages = scanner.messages.filter((message) => message.location.file === file);
-      expect(messages.map((message) => message.location.position)).toEqual([
+      assert.deepEqual(
+        messages.map((message) => message.location.position),
         [
-          [1, 4],
-          [1, 16],
+          [
+            [1, 4],
+            [1, 16],
+          ],
+          [
+            [2, 5],
+            [2, 5],
+          ],
         ],
-        [
-          [2, 5],
-          [2, 5],
-        ],
-      ]);
+      );
     }
-    expect(scanner.messages.filter((message) => message.location.cell === 1).length).toBe(2);
+    assert.equal(scanner.messages.filter((message) => message.location.cell === 1).length, 2);
   });
 
   it("maps legacy in-memory source findings after bare CR without inventing buffer rows", async () => {
@@ -302,7 +321,7 @@ describe("Ruff project scanner", () => {
       new Map([["bare.py", "a\rb"]]),
       main.scanSettings(),
     );
-    expect(messages[0].location.position).toEqual([
+    assert.deepEqual(messages[0].location.position, [
       [0, 2],
       [0, 3],
     ]);
@@ -332,21 +351,25 @@ describe("Ruff project scanner", () => {
       ]);
     });
     await scanner.runScan(scanItems());
-    expect(scanner.messages).toEqual([]);
-    expect(scanner.notebookSnapshots.size).toBe(0);
-    expect(delegate.setAllMessages).toHaveBeenCalledWith(
-      [],
-      { showProjectView: true },
-      scanner.notebookSnapshots,
+    assert.deepEqual(scanner.messages, []);
+    assert.equal(scanner.notebookSnapshots.size, 0);
+    assert.ok(
+      delegate.setAllMessages.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [
+          [],
+          { showProjectView: true },
+          scanner.notebookSnapshots,
+        ]),
+      ),
     );
   });
 
-  it("maps an ordinary Python file above the projection budget without a whole-file read", async () => {
+  it("maps an ordinary Python file above the projection budget without a whole-file read", async (t) => {
     const file = path.join(directory, "large.py");
     const length = 8 * 1024 * 1024 + 1;
     await fs.writeFile(file, "x".repeat(length) + "😀missing");
     const readFile = fs.readFile.bind(fs);
-    spyOn(fs, "readFile").and.callFake((target, ...args) => {
+    t.mock.method(fs, "readFile", (target, ...args) => {
       if (target === file) throw new Error("whole-file read forbidden");
       return readFile(target, ...args);
     });
@@ -361,14 +384,14 @@ describe("Ruff project scanner", () => {
           ]),
     );
     await scanner.runScan(scanItems());
-    expect(scanner.messages.length).toBe(1);
-    expect(scanner.messages[0].location.position).toEqual([
+    assert.equal(scanner.messages.length, 1);
+    assert.deepEqual(scanner.messages[0].location.position, [
       [0, length + 2],
       [0, length + 9],
     ]);
   });
 
-  it("rejects oversized notebook input before Ruff runs and retains the preceding scan", async () => {
+  it("rejects oversized notebook input before Ruff runs and retains the preceding scan", async (t) => {
     const file = path.join(directory, "large.ipynb");
     const handle = await fs.open(file, "w");
     try {
@@ -378,22 +401,24 @@ describe("Ruff project scanner", () => {
     }
     const preceding = [{ location: { file: "old.py" } }];
     scanner.messages = preceding;
-    const notify = spyOn(lumine.notifications, "addError");
+    const notify = t.mock.method(lumine.notifications, "addError", () => {});
     const calls = fakeRuff(({ args }) => (args.includes("--show-files") ? file : "[]"));
     await scanner.runScan(scanItems());
-    expect(calls.length).toBe(1);
-    expect(scanner.messages).toBe(preceding);
-    expect(notify.calls.mostRecent().args[1].detail).toContain("scan budget");
-    expect(delegate.setAllMessages).not.toHaveBeenCalled();
+    assert.equal(calls.length, 1);
+    assert.equal(scanner.messages, preceding);
+    assert.ok(notify.mock.calls.at(-1).arguments[1].detail.includes("scan budget"));
+    assert.equal(delegate.setAllMessages.mock.callCount(), 0);
   });
 
-  it("preflights open IPython source before calling a string-only projector", async () => {
+  it("preflights open IPython source before calling a string-only projector", async (t) => {
     editor = await lumine.workspace.open(path.join(directory, "large.ipy"));
-    const project = jasmine.createSpy("project");
+    const project = mock.fn();
     const service = main.consumeIpythonSource({ isApplicable: () => true, project });
-    spyOn(editor.getBuffer(), "getLength").and.returnValue(600000000);
-    spyOn(editor, "getText").and.throwError("source was flattened");
-    await expectAsync(
+    t.mock.method(editor.getBuffer(), "getLength", () => 600000000);
+    t.mock.method(editor, "getText", () => {
+      throw new Error("source was flattened");
+    });
+    await assert.rejects(
       scanner.scanIpython(
         editor.getPath(),
         "ruff",
@@ -401,33 +426,36 @@ describe("Ruff project scanner", () => {
         main.scanSettings(),
         new AbortController().signal,
       ),
-    ).toBeRejectedWithError(/scan budget/);
-    expect(project).not.toHaveBeenCalled();
+      { message: /scan budget/ },
+    );
+    assert.equal(project.mock.callCount(), 0);
     service.dispose();
   });
 
   it("honors Ruff severities and the adapter's syntax-diagnostic switch", () => {
     const settings = main.scanSettings();
-    expect(
+    assert.equal(
       scanner.message("sample.py", finding("sample.py", { severity: "warning" }), settings)
         .severity,
-    ).toBe("warning");
-    expect(
+      "warning",
+    );
+    assert.equal(
       scanner.message("sample.py", finding("sample.py", { code: "invalid-syntax" }), {
         ...settings,
         showSyntaxErrors: false,
       }),
-    ).toBeNull();
+      null,
+    );
   });
 
-  it("uses the selected Ruff executable and never rewrites Python or notebook files", async () => {
+  it("uses the selected Ruff executable and never rewrites Python or notebook files", async (t) => {
     const serverPath =
-      process.env.RUFF_PATH || (await require("./helpers/server-resolver").findOnPath("ruff"));
+      process.env.RUFF_PATH ||
+      (await require("../../spec/helpers/server-resolver").findOnPath("ruff"));
     if (!serverPath) {
-      pending("Ruff is not installed");
-      return;
+      return t.skip("Ruff is not installed");
     }
-    main.resolveScanServer.and.callThrough();
+    main.resolveScanServer.mock.restore();
     resolverRegistration = main.consumeIde({
       registerAdapter: () => ({ dispose() {} }),
       getServerResolver: () => resolver,
@@ -458,23 +486,24 @@ describe("Ruff project scanner", () => {
     await fs.writeFile(notebook, notebookSource);
     await fs.writeFile(path.join(directory, "ruff.toml"), "fix = true\n");
     await scanner.runScan(scanItems());
-    expect(await fs.readFile(python, "utf8")).toBe(source);
-    expect(await fs.readFile(notebook, "utf8")).toBe(notebookSource);
+    assert.equal(await fs.readFile(python, "utf8"), source);
+    assert.equal(await fs.readFile(notebook, "utf8"), notebookSource);
     const undefinedNames = scanner.messages.filter((message) =>
       message.excerpt.startsWith("F821:"),
     );
-    expect(undefinedNames.length).toBe(2);
+    assert.equal(undefinedNames.length, 2);
     for (const message of undefinedNames)
-      expect(message.location.position).toEqual([
+      assert.deepEqual(message.location.position, [
         [1, 13],
         [1, 25],
       ]);
-    expect(undefinedNames.find((message) => message.location.file === notebook).location.cell).toBe(
+    assert.equal(
+      undefinedNames.find((message) => message.location.file === notebook).location.cell,
       2,
     );
   });
 
-  it("projects closed IPython files serially and uses the open buffer snapshot", async () => {
+  it("projects closed IPython files serially and uses the open buffer snapshot", async (t) => {
     const first = path.join(directory, "first.ipy");
     const second = path.join(directory, "second.ipy");
     const openPath = path.join(directory, "open.ipy");
@@ -487,7 +516,7 @@ describe("Ruff project scanner", () => {
       maximum = 0;
     const closed = [];
     const snapshots = [];
-    const project = jasmine.createSpy("project open").and.callFake(async () => projection(source));
+    const project = mock.fn(async () => projection(source));
     const service = main.consumeIpythonSource({
       isApplicable: () => true,
       project,
@@ -509,29 +538,30 @@ describe("Ruff project scanner", () => {
             finding(args.find((arg) => arg.startsWith("--stdin-filename=")).slice(17)),
           ]),
     );
-    const allEditors = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
-    const lookup = spyOn(lumine.workspace, "getTextEditorsForPath").and.callThrough();
+    const allEditors = t.mock.method(lumine.workspace, "getTextEditors");
+    const lookup = t.mock.method(lumine.workspace, "getTextEditorsForPath");
     await scanner.runScan(scanItems());
-    expect(allEditors).not.toHaveBeenCalled();
-    expect(
-      lookup.calls
-        .allArgs()
+    assert.equal(allEditors.mock.callCount(), 0);
+    assert.deepEqual(
+      lookup.mock.calls
+        .map((call) => call.arguments)
         .filter(([, options]) => options?.exact)
         .map(([file]) => file),
-    ).toEqual([first, openPath, second]);
-    expect(closed).toEqual([first, second]);
-    expect(maximum).toBe(1);
-    expect(project).toHaveBeenCalled();
-    expect(project.calls.mostRecent().args[0]).toBe(editor);
-    expect(calls.length).toBe(4);
+      [first, openPath, second],
+    );
+    assert.deepEqual(closed, [first, second]);
+    assert.equal(maximum, 1);
+    assert.notEqual(project.mock.callCount(), 0);
+    assert.equal(project.mock.calls.at(-1).arguments[0], editor);
+    assert.equal(calls.length, 4);
     for (const call of calls.slice(1)) {
-      expect(call.text).toBe(projection(source).text);
-      expect(call.args).toContain("--extension=ipy:python");
-      expect(call.text).not.toContain("Literal heading");
+      assert.equal(call.text, projection(source).text);
+      assert.ok(call.args.includes("--extension=ipy:python"));
+      assert.ok(!call.text.includes("Literal heading"));
     }
-    for (const snapshot of snapshots) expect(snapshot.dispose).toHaveBeenCalledTimes(1);
-    expect(scanner.messages.length).toBe(3);
-    expect(editor.getText()).toBe(source);
+    for (const snapshot of snapshots) assert.equal(snapshot.dispose.mock.callCount(), 1);
+    assert.equal(scanner.messages.length, 3);
+    assert.equal(editor.getText(), source);
     service.dispose();
   });
 
@@ -541,14 +571,12 @@ describe("Ruff project scanner", () => {
     await fs.writeFile(filePath, "from disk\n");
     editor = await lumine.workspace.open(filePath);
     editor.setText("unsaved\n");
-    const project = jasmine.createSpy("open projection");
-    const projectText = jasmine
-      .createSpy("disk projection")
-      .and.callFake(async (text) => projection(text));
+    const project = mock.fn();
+    const projectText = mock.fn(async (text) => projection(text));
     const service = main.consumeIpythonSource({ isApplicable: () => true, project, projectText });
     fakeRuff(() => "[]");
     try {
-      expect(lumine.workspace.getTextEditorsForPath(alias)).toEqual([editor]);
+      assert.deepEqual(lumine.workspace.getTextEditorsForPath(alias), [editor]);
       await scanner.scanIpython(
         alias,
         "ruff",
@@ -556,21 +584,19 @@ describe("Ruff project scanner", () => {
         main.scanSettings(),
         new AbortController().signal,
       );
-      expect(project).not.toHaveBeenCalled();
-      expect(projectText).toHaveBeenCalledTimes(1);
-      const [text, options] = projectText.calls.first().args;
-      expect(text).toBe("from disk\n");
-      expect(options.filePath).toBe(alias);
-      expect(editor.getText()).toBe("unsaved\n");
+      assert.equal(project.mock.callCount(), 0);
+      assert.equal(projectText.mock.callCount(), 1);
+      const [text, options] = projectText.mock.calls[0].arguments;
+      assert.equal(text, "from disk\n");
+      assert.equal(options.filePath, alias);
+      assert.equal(editor.getText(), "unsaved\n");
     } finally {
       service.dispose();
     }
   });
 
   it("maps projected codepoint positions and drops findings in protected source", () => {
-    const convert = jasmine
-      .createSpy("codepoints")
-      .and.callFake((point) => new Point(point.row, point.column + 1));
+    const convert = mock.fn((point) => new Point(point.row, point.column + 1));
     const value = projection("source", { fromCodePointPosition: convert });
     const messages = scanner.projectedMessages(
       "mixed.ipy",
@@ -584,12 +610,12 @@ describe("Ruff project scanner", () => {
       value,
       main.scanSettings(),
     );
-    expect(messages.length).toBe(1);
-    expect(messages[0].location.position).toEqual([
+    assert.equal(messages.length, 1);
+    assert.deepEqual(messages[0].location.position, [
       [3, 1],
       [3, 6],
     ]);
-    expect(convert).toHaveBeenCalledTimes(4);
+    assert.equal(convert.mock.callCount(), 4);
   });
 
   it("disposes closed snapshots and rejects results when the disk source changes", async () => {
@@ -602,11 +628,12 @@ describe("Ruff project scanner", () => {
       return JSON.stringify([finding(filePath)]);
     });
     const controller = new AbortController();
-    expect(
+    assert.deepEqual(
       await scanner.scanIpython(filePath, "ruff", [], main.scanSettings(), controller.signal),
-    ).toEqual([]);
-    expect(value.dispose).toHaveBeenCalledTimes(1);
-    expect(await fs.readFile(filePath, "utf8")).toBe("changed on disk");
+      [],
+    );
+    assert.equal(value.dispose.mock.callCount(), 1);
+    assert.equal(await fs.readFile(filePath, "utf8"), "changed on disk");
     service.dispose();
   });
 
@@ -626,7 +653,7 @@ describe("Ruff project scanner", () => {
         return JSON.stringify([finding(editor.getPath())]);
       });
       const controller = new AbortController();
-      expect(
+      assert.deepEqual(
         await scanner.scanIpython(
           editor.getPath(),
           "ruff",
@@ -634,14 +661,15 @@ describe("Ruff project scanner", () => {
           main.scanSettings(),
           controller.signal,
         ),
-      ).toEqual([]);
+        [],
+      );
     }
     const controller = new AbortController();
     fakeRuff(() => {
       controller.abort();
       return "[]";
     });
-    expect(
+    assert.deepEqual(
       await scanner.scanIpython(
         editor.getPath(),
         "ruff",
@@ -649,14 +677,15 @@ describe("Ruff project scanner", () => {
         main.scanSettings(),
         controller.signal,
       ),
-    ).toEqual([]);
+      [],
+    );
     service.dispose();
   });
 
   it("never sends mixed IPython source when the projection service is absent", async () => {
     main.ipythonSource = null;
     const calls = fakeRuff(() => "[]");
-    expect(
+    assert.deepEqual(
       await scanner.scanIpython(
         "absent.ipy",
         "ruff",
@@ -664,8 +693,9 @@ describe("Ruff project scanner", () => {
         main.scanSettings(),
         new AbortController().signal,
       ),
-    ).toEqual([]);
-    expect(calls.length).toBe(0);
+      [],
+    );
+    assert.equal(calls.length, 0);
   });
 
   it("stops an in-flight process and publishes nothing after registry disposal", async () => {
@@ -685,10 +715,10 @@ describe("Ruff project scanner", () => {
     registration.dispose();
     release(path.join(directory, "file.py"));
     await pending;
-    expect(calls[0].options.signal.aborted).toBe(true);
-    expect(delegate.setAllMessages).not.toHaveBeenCalled();
-    expect(delegate.dispose).toHaveBeenCalled();
-    expect(scanner.controller).toBeNull();
+    assert.equal(calls[0].options.signal.aborted, true);
+    assert.equal(delegate.setAllMessages.mock.callCount(), 0);
+    assert.notEqual(delegate.dispose.mock.callCount(), 0);
+    assert.equal(scanner.controller, null);
   });
 
   it("aborts a running scan when its file is added to the workspace already using None", async () => {
@@ -709,27 +739,34 @@ describe("Ruff project scanner", () => {
     lumine.grammars.assignGrammar(editor, lumine.grammars.nullGrammar);
     try {
       lumine.workspace.getActivePane().addItem(editor);
-      expect(calls[1].options.signal.aborted).toBe(true);
+      assert.equal(calls[1].options.signal.aborted, true);
     } finally {
       release("[]");
       await pending;
     }
-    expect(delegate.setAllMessages).not.toHaveBeenCalled();
-    expect(scanner.controller).toBeNull();
+    assert.equal(delegate.setAllMessages.mock.callCount(), 0);
+    assert.equal(scanner.controller, null);
   });
 
-  it("reports failed processes and retains the preceding successful scan", async () => {
+  it("reports failed processes and retains the preceding successful scan", async (t) => {
     scanner.messages = [{ location: { file: "old.py" } }];
-    const notify = spyOn(lumine.notifications, "addError");
+    const notify = t.mock.method(lumine.notifications, "addError", () => {});
     main.execFile = (_command, _args, _options, callback) => {
       queueMicrotask(() =>
         callback(Object.assign(new Error("failed"), { code: 2 }), "", "invalid config"),
       );
     };
     await scanner.runScan(scanItems());
-    expect(notify).toHaveBeenCalledWith("Ruff project scan failed", { detail: "invalid config" });
-    expect(scanner.messages).toEqual([{ location: { file: "old.py" } }]);
-    expect(delegate.setAllMessages).not.toHaveBeenCalled();
+    assert.ok(
+      notify.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [
+          "Ruff project scan failed",
+          { detail: "invalid config" },
+        ]),
+      ),
+    );
+    assert.deepEqual(scanner.messages, [{ location: { file: "old.py" } }]);
+    assert.equal(delegate.setAllMessages.mock.callCount(), 0);
   });
 
   it("aborts a scan and clears its full cache when project folders change", async () => {
@@ -751,19 +788,19 @@ describe("Ruff project scanner", () => {
     const pending = scanner.runScan(scanItems());
     await started;
     lumine.project.setPaths([directory]);
-    expect(calls[0].options.signal.aborted).toBe(true);
-    expect(main.scanMessages).toEqual([]);
-    expect(main.scanNotebookSnapshots.size).toBe(0);
-    expect(scanner.messages).toEqual([]);
-    expect(scanner.notebookSnapshots.size).toBe(0);
-    expect(delegate.setAllMessages.calls.mostRecent().args[0]).toEqual([]);
+    assert.equal(calls[0].options.signal.aborted, true);
+    assert.deepEqual(main.scanMessages, []);
+    assert.equal(main.scanNotebookSnapshots.size, 0);
+    assert.deepEqual(scanner.messages, []);
+    assert.equal(scanner.notebookSnapshots.size, 0);
+    assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], []);
     release(path.join(directory, "old.py"));
     await pending;
-    expect(delegate.setAllMessages.calls.mostRecent().args[0]).toEqual([]);
-    expect(main.ensureProjectScanner()).not.toBe(scanner);
+    assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], []);
+    assert.notEqual(main.ensureProjectScanner(), scanner);
   });
 
-  it("groups existing tree selections by project and rejects empty selections", async () => {
+  it("groups existing tree selections by project and rejects empty selections", async (t) => {
     const other = path.join(directory, "other");
     await fs.mkdir(other);
     const first = path.join(directory, "file.py");
@@ -772,54 +809,66 @@ describe("Ruff project scanner", () => {
     await fs.writeFile(second, "x");
     lumine.project.setPaths([other, directory]);
     scanner = main.ensureProjectScanner();
-    expect(scanner.disposed).toBe(false);
+    assert.equal(scanner.disposed, false);
     const service = main.consumeTreeViewSelection({
       selectedPaths: () => [first, second, first, path.join(directory, "missing")],
     });
-    expect(await scanner.selectedScanItems()).toEqual([
+    assert.deepEqual(await scanner.selectedScanItems(), [
       { projectPath: directory, targetPaths: [first] },
       { projectPath: other, targetPaths: [second] },
     ]);
     service.dispose();
-    const notify = spyOn(lumine.notifications, "addWarning");
+    const notify = t.mock.method(lumine.notifications, "addWarning", () => {});
     await scanner.runSelectedScan();
-    expect(notify).toHaveBeenCalled();
+    assert.notEqual(notify.mock.callCount(), 0);
   });
 
   it("clears busy progress when a scan finishes or its service disappears", async () => {
-    const busy = { add: jasmine.createSpy("busy add"), dispose: jasmine.createSpy("busy dispose") };
+    const busy = { add: mock.fn(), dispose: mock.fn() };
     const service = main.consumeBusySignal({ create: () => busy });
     fakeRuff(() => "");
     await scanner.runScan(scanItems());
-    expect(busy.add).toHaveBeenCalledWith("Scanning project with Ruff");
-    expect(busy.dispose).toHaveBeenCalledTimes(1);
+    assert.ok(
+      busy.add.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, ["Scanning project with Ruff"]),
+      ),
+    );
+    assert.equal(busy.dispose.mock.callCount(), 1);
     scanner.busyProvider = busy;
     service.dispose();
-    expect(busy.dispose).toHaveBeenCalledTimes(2);
-    expect(main.busySignal).toBeNull();
+    assert.equal(busy.dispose.mock.callCount(), 2);
+    assert.equal(main.busySignal, null);
   });
 
   it("keeps fresh service clears synchronous without starting scan observers", () => {
     const coordinator = {
-      setAllMessages: jasmine.createSpy("coordinator publish"),
+      setAllMessages: mock.fn(),
       dispose() {},
     };
     const service = {
       registerAdapter: () => ({ dispose() {} }),
-      createProjectDiagnostics: jasmine.createSpy("coordinate").and.returnValue(coordinator),
+      createProjectDiagnostics: mock.fn(() => coordinator),
     };
     const edge = main.consumeIde(service);
-    expect(service.createProjectDiagnostics).not.toHaveBeenCalled();
-    expect(delegate.setAllMessages).toHaveBeenCalledWith([], undefined, main.scanNotebookSnapshots);
+    assert.equal(service.createProjectDiagnostics.mock.callCount(), 0);
+    assert.ok(
+      delegate.setAllMessages.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [[], undefined, main.scanNotebookSnapshots]),
+      ),
+    );
     main.publishScanMessages([], undefined, new Map());
-    expect(service.createProjectDiagnostics).not.toHaveBeenCalled();
+    assert.equal(service.createProjectDiagnostics.mock.callCount(), 0);
     const options = { showProjectView: true };
     const snapshots = new Map();
     main.publishScanMessages([], options, snapshots);
-    expect(service.createProjectDiagnostics).toHaveBeenCalledTimes(1);
-    expect(coordinator.setAllMessages).toHaveBeenCalledWith([], options, snapshots);
+    assert.equal(service.createProjectDiagnostics.mock.callCount(), 1);
+    assert.ok(
+      coordinator.setAllMessages.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [[], options, snapshots]),
+      ),
+    );
     main.publishScanMessages([]);
-    expect(service.createProjectDiagnostics).toHaveBeenCalledTimes(1);
+    assert.equal(service.createProjectDiagnostics.mock.callCount(), 1);
     edge.dispose();
   });
 
@@ -827,21 +876,37 @@ describe("Ruff project scanner", () => {
     const snapshots = new Map([["clean.ipynb", "saved notebook"]]);
     scanner.notebookSnapshots = snapshots;
     main.publishScanMessages([], undefined, snapshots);
-    expect(delegate.setAllMessages).toHaveBeenCalledWith([], undefined, snapshots);
+    assert.ok(
+      delegate.setAllMessages.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [[], undefined, snapshots]),
+      ),
+    );
     const coordinator = {
-      setAllMessages: jasmine.createSpy("coordinator publish"),
-      dispose: jasmine.createSpy("dispose coordinator"),
+      setAllMessages: mock.fn(),
+      dispose: mock.fn(),
     };
     const service = {
       registerAdapter: () => ({ dispose() {} }),
-      createProjectDiagnostics: jasmine.createSpy("coordinate").and.returnValue(coordinator),
+      createProjectDiagnostics: mock.fn(() => coordinator),
     };
     const edge = main.consumeIde(service);
-    expect(service.createProjectDiagnostics).toHaveBeenCalledWith("ide-ruff", delegate);
-    expect(coordinator.setAllMessages).toHaveBeenCalledWith([], undefined, snapshots);
+    assert.ok(
+      service.createProjectDiagnostics.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, ["ide-ruff", delegate]),
+      ),
+    );
+    assert.ok(
+      coordinator.setAllMessages.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [[], undefined, snapshots]),
+      ),
+    );
     edge.dispose();
-    expect(coordinator.dispose).toHaveBeenCalledTimes(1);
-    expect(delegate.setAllMessages).toHaveBeenCalledWith([], undefined, snapshots);
+    assert.equal(coordinator.dispose.mock.callCount(), 1);
+    assert.ok(
+      delegate.setAllMessages.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [[], undefined, snapshots]),
+      ),
+    );
   });
 
   it("passes cached scans to the IDE coordinator and restores raw results on edge loss", () => {
@@ -850,19 +915,31 @@ describe("Ruff project scanner", () => {
     const notebookSnapshots = new Map([["closed.ipynb", "saved notebook"]]);
     scanner.notebookSnapshots = notebookSnapshots;
     const coordinator = {
-      setAllMessages: jasmine.createSpy("coordinator publish"),
-      dispose: jasmine.createSpy("dispose coordinator"),
+      setAllMessages: mock.fn(),
+      dispose: mock.fn(),
     };
     const service = {
       registerAdapter: () => ({ dispose() {} }),
-      createProjectDiagnostics: jasmine.createSpy("coordinate").and.returnValue(coordinator),
+      createProjectDiagnostics: mock.fn(() => coordinator),
     };
     const edge = main.consumeIde(service);
-    expect(service.createProjectDiagnostics).toHaveBeenCalledWith("ide-ruff", delegate);
-    expect(coordinator.setAllMessages).toHaveBeenCalledWith(messages, undefined, notebookSnapshots);
+    assert.ok(
+      service.createProjectDiagnostics.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, ["ide-ruff", delegate]),
+      ),
+    );
+    assert.ok(
+      coordinator.setAllMessages.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [messages, undefined, notebookSnapshots]),
+      ),
+    );
     edge.dispose();
-    expect(coordinator.dispose).toHaveBeenCalledTimes(1);
-    expect(delegate.setAllMessages).toHaveBeenCalledWith(messages, undefined, notebookSnapshots);
+    assert.equal(coordinator.dispose.mock.callCount(), 1);
+    assert.ok(
+      delegate.setAllMessages.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [messages, undefined, notebookSnapshots]),
+      ),
+    );
   });
 
   it("retains notebook invalidations before the IDE edge disappears or reconnects", () => {
@@ -872,8 +949,8 @@ describe("Ruff project scanner", () => {
     let valid = messages;
     const coordinator = {
       getMessages: () => valid,
-      setAllMessages: jasmine.createSpy("coordinator publish"),
-      dispose: jasmine.createSpy("dispose coordinator"),
+      setAllMessages: mock.fn(),
+      dispose: mock.fn(),
     };
     const service = {
       registerAdapter: () => ({ dispose() {} }),
@@ -882,11 +959,11 @@ describe("Ruff project scanner", () => {
     const edge = main.consumeIde(service);
     valid = [];
     edge.dispose();
-    expect(main.scanMessages).toEqual([]);
-    expect(scanner.messages).toEqual([]);
-    expect(delegate.setAllMessages.calls.mostRecent().args[0]).toEqual([]);
+    assert.deepEqual(main.scanMessages, []);
+    assert.deepEqual(scanner.messages, []);
+    assert.deepEqual(delegate.setAllMessages.mock.calls.at(-1).arguments[0], []);
     const nextEdge = main.consumeIde(service);
-    expect(coordinator.setAllMessages.calls.mostRecent().args[0]).toEqual([]);
+    assert.deepEqual(coordinator.setAllMessages.mock.calls.at(-1).arguments[0], []);
     nextEdge.dispose();
   });
 
@@ -905,11 +982,11 @@ describe("Ruff project scanner", () => {
     });
     valid = [];
     registration.dispose();
-    expect(main.scanMessages).toEqual([]);
-    const nextDelegate = { dispose() {}, setAllMessages: jasmine.createSpy("next publish") };
+    assert.deepEqual(main.scanMessages, []);
+    const nextDelegate = { dispose() {}, setAllMessages: mock.fn() };
     registration = main.consumeLinterRegistry(() => nextDelegate);
-    expect(main.ensureProjectScanner().messages).toEqual([]);
+    assert.deepEqual(main.ensureProjectScanner().messages, []);
     edge.dispose();
-    expect(nextDelegate.setAllMessages.calls.mostRecent().args[0]).toEqual([]);
+    assert.deepEqual(nextDelegate.setAllMessages.mock.calls.at(-1).arguments[0], []);
   });
 });

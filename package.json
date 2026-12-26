@@ -23,10 +23,13 @@
   "files": [
     "lib",
     "menus",
-    "spec"
+    "spec",
+    "test/integration"
   ],
   "scripts": {
-    "test": "lumine --test spec",
+    "test": "npm run test:unit && npm run test:integration",
+    "test:unit": "node --test \"test/unit/**/*.test.js\"",
+    "test:integration": "lumine --test test/integration",
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

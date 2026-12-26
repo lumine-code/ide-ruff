@@ -1,10 +1,13 @@
+const { describe, beforeEach, afterEach, mock, it } = require("node:test");
+const assert = require("node:assert/strict");
+const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const path = require("node:path");
 
 describe("Ruff consumed service lifetime", () => {
   let main;
   const edges = [];
   beforeEach(async () => {
-    main = (await lumine.packages.activatePackage(path.resolve(__dirname, ".."))).mainModule;
+    main = (await lumine.packages.activatePackage(path.resolve(specDirectory, ".."))).mainModule;
   });
   afterEach(async () => {
     for (const edge of edges.splice(0)) edge.dispose();
@@ -19,8 +22,8 @@ describe("Ruff consumed service lifetime", () => {
 
   function ideService() {
     return {
-      registerAdapter: jasmine.createSpy("register adapter").and.callFake(() => {
-        return { dispose: jasmine.createSpy("dispose adapter") };
+      registerAdapter: mock.fn(() => {
+        return { dispose: mock.fn() };
       }),
     };
   }
@@ -35,14 +38,14 @@ describe("Ruff consumed service lifetime", () => {
       const service = ideService();
       const oldEdge = publish(name, service);
       const currentEdge = publish(name, service);
-      const registration = service.registerAdapter.calls.first()?.returnValue;
-      if (field === "ide") expect(service.registerAdapter).toHaveBeenCalledTimes(1);
+      const registration = service.registerAdapter.mock.calls[0]?.result;
+      if (field === "ide") assert.equal(service.registerAdapter.mock.callCount(), 1);
       oldEdge.dispose();
-      expect(main[field]).toBe(service);
-      if (registration) expect(registration.dispose).not.toHaveBeenCalled();
+      assert.equal(main[field], service);
+      if (registration) assert.equal(registration.dispose.mock.callCount(), 0);
       currentEdge.dispose();
-      expect(main[field]).toBeNull();
-      if (registration) expect(registration.dispose).toHaveBeenCalledTimes(1);
+      assert.equal(main[field], null);
+      if (registration) assert.equal(registration.dispose.mock.callCount(), 1);
     });
 
     it(`restores the previous ${field} when the active provider withdraws`, () => {
@@ -50,31 +53,31 @@ describe("Ruff consumed service lifetime", () => {
       const newer = ideService();
       const previous = publish(name, earlier);
       const current = publish(name, newer);
-      expect(main[field]).toBe(newer);
+      assert.equal(main[field], newer);
 
       current.dispose();
 
-      expect(main[field]).toBe(earlier);
+      assert.equal(main[field], earlier);
       if (field === "ide") {
-        expect(earlier.registerAdapter).toHaveBeenCalledTimes(1);
-        expect(earlier.registerAdapter.calls.first().returnValue.dispose).not.toHaveBeenCalled();
-        expect(newer.registerAdapter.calls.first().returnValue.dispose).toHaveBeenCalledTimes(1);
+        assert.equal(earlier.registerAdapter.mock.callCount(), 1);
+        assert.equal(earlier.registerAdapter.mock.calls[0].result.dispose.mock.callCount(), 0);
+        assert.equal(newer.registerAdapter.mock.calls[0].result.dispose.mock.callCount(), 1);
       }
       previous.dispose();
-      expect(main[field]).toBeNull();
+      assert.equal(main[field], null);
     });
   }
 
   it("republishes the current scan snapshot to the previous live linter registry", () => {
     const earlier = {
-      setAllMessages: jasmine.createSpy("earlier publish"),
-      dispose: jasmine.createSpy("dispose earlier delegate"),
+      setAllMessages: mock.fn(),
+      dispose: mock.fn(),
     };
     const newer = {
-      setAllMessages: jasmine.createSpy("newer publish"),
-      dispose: jasmine.createSpy("dispose newer delegate"),
+      setAllMessages: mock.fn(),
+      dispose: mock.fn(),
     };
-    const registerEarlier = jasmine.createSpy("earlier registry").and.returnValue(earlier);
+    const registerEarlier = mock.fn(() => earlier);
     const previous = publish("linter.registry", registerEarlier);
     const duplicate = publish("linter.registry", registerEarlier);
     const current = publish("linter.registry", () => newer);
@@ -90,19 +93,19 @@ describe("Ruff consumed service lifetime", () => {
     current.dispose();
     duplicate.dispose();
 
-    expect(registerEarlier).toHaveBeenCalledTimes(1);
-    expect(earlier.setAllMessages.calls.mostRecent().args).toEqual([
+    assert.equal(registerEarlier.mock.callCount(), 1);
+    assert.deepEqual(earlier.setAllMessages.mock.calls.at(-1).arguments, [
       messages,
       undefined,
       snapshots,
     ]);
-    expect(newer.dispose).toHaveBeenCalledTimes(1);
-    expect(main.projectScanner).toBe(scanner);
-    expect(controller.signal.aborted).toBe(false);
-    expect(earlier.dispose).not.toHaveBeenCalled();
+    assert.equal(newer.dispose.mock.callCount(), 1);
+    assert.equal(main.projectScanner, scanner);
+    assert.equal(controller.signal.aborted, false);
+    assert.equal(earlier.dispose.mock.callCount(), 0);
     previous.dispose();
-    expect(earlier.dispose).toHaveBeenCalledTimes(1);
-    expect(controller.signal.aborted).toBe(true);
+    assert.equal(earlier.dispose.mock.callCount(), 1);
+    assert.equal(controller.signal.aborted, true);
   });
 
   it("ignores a withdrawn server resolver result and uses fallback on the next request", async () => {
@@ -128,20 +131,20 @@ describe("Ruff consumed service lifetime", () => {
     current.dispose();
     pending.resolve({ path: "withdrawn-ruff" });
 
-    expect(await resolving).toBeNull();
-    expect(await main.resolveScanServer()).toEqual({ command: "earlier-ruff" });
+    assert.equal(await resolving, null);
+    assert.deepEqual(await main.resolveScanServer(), { command: "earlier-ruff" });
   });
 
   it("keeps a projection with its original provider until that provider withdraws", async () => {
     const ide = ideService();
     publish("ide", ide);
-    const adapter = ide.registerAdapter.calls.first().args[0];
+    const adapter = ide.registerAdapter.mock.calls[0].arguments[0];
     const editor = { getGrammar: () => ({ scopeName: "source.python.ipy" }) };
     const projection = { isCurrent: () => true };
     const pending = Promise.withResolvers();
     const earlier = {
       isApplicable: () => true,
-      project: jasmine.createSpy("earlier projection").and.resolveTo(projection),
+      project: mock.fn(async () => projection),
     };
     publish("ipython.source", earlier);
     const current = publish("ipython.source", {
@@ -153,75 +156,86 @@ describe("Ruff consumed service lifetime", () => {
     current.dispose();
     pending.resolve(projection);
 
-    expect(await requesting).toBeNull();
-    expect(earlier.project).not.toHaveBeenCalled();
-    expect(await adapter.getDocumentProjection(editor)).toBe(projection);
+    assert.equal(await requesting, null);
+    assert.equal(earlier.project.mock.callCount(), 0);
+    assert.equal(await adapter.getDocumentProjection(editor), projection);
   });
 
-  it("moves active scan progress to the previous busy service without aborting Ruff", async () => {
+  it("moves active scan progress to the previous busy service without aborting Ruff", async (t) => {
     const activeProcess = Promise.withResolvers();
     const processStarted = Promise.withResolvers();
     const fallbackBusy = {
-      add: jasmine.createSpy("fallback add"),
-      dispose: jasmine.createSpy("fallback dispose"),
+      add: mock.fn(),
+      dispose: mock.fn(),
     };
     const activeBusy = {
-      add: jasmine.createSpy("active add"),
-      dispose: jasmine.createSpy("active dispose"),
+      add: mock.fn(),
+      dispose: mock.fn(),
     };
     publish("linter.registry", () => ({ setAllMessages() {}, dispose() {} }));
     publish("busy-signal", { create: () => fallbackBusy });
     const current = publish("busy-signal", { create: () => activeBusy });
     const scanner = main.ensureProjectScanner();
-    spyOn(main, "resolveScanServer").and.resolveTo({ command: "ruff" });
-    spyOn(scanner, "runRuff").and.callFake((_command, _args, _cwd, signal) => {
+    const resolveScanServerResult = { command: "ruff" };
+    t.mock.method(main, "resolveScanServer", async () => resolveScanServerResult);
+    t.mock.method(scanner, "runRuff", (_command, _args, _cwd, signal) => {
       processStarted.resolve(signal);
       return activeProcess.promise;
     });
-    const scanning = scanner.runScan([{ projectPath: __dirname, targetPaths: [__dirname] }]);
+    const scanning = scanner.runScan([
+      { projectPath: specDirectory, targetPaths: [specDirectory] },
+    ]);
     try {
       const signal = await Promise.race([processStarted.promise, scanning]);
-      expect(activeBusy.add).toHaveBeenCalledOnceWith("Scanning project with Ruff");
+      assert.deepEqual(
+        activeBusy.add.mock.calls.map((call) => call.arguments),
+        [["Scanning project with Ruff"]],
+      );
 
       current.dispose();
 
-      expect(activeBusy.dispose).toHaveBeenCalledTimes(1);
-      expect(fallbackBusy.add).toHaveBeenCalledOnceWith("Scanning project with Ruff");
-      expect(signal?.aborted).toBe(false);
+      assert.equal(activeBusy.dispose.mock.callCount(), 1);
+      assert.deepEqual(
+        fallbackBusy.add.mock.calls.map((call) => call.arguments),
+        [["Scanning project with Ruff"]],
+      );
+      assert.equal(signal?.aborted, false);
     } finally {
       activeProcess.resolve("");
       await scanning;
     }
-    expect(fallbackBusy.dispose).toHaveBeenCalledTimes(1);
+    assert.equal(fallbackBusy.dispose.mock.callCount(), 1);
   });
 
   it("keeps the current IDE edge when a replacement fails to register its adapter", () => {
     const original = { registerAdapter: () => ({ dispose() {} }) };
     edges.push(main.consumeIde(original));
-    expect(() =>
-      main.consumeIde({
-        registerAdapter: () => {
-          throw new Error("Registration failed");
-        },
-      }),
-    ).toThrowError("Registration failed");
-    expect(main.ide).toBe(original);
+    assert.throws(
+      () =>
+        main.consumeIde({
+          registerAdapter: () => {
+            throw new Error("Registration failed");
+          },
+        }),
+      { message: "Registration failed" },
+    );
+    assert.equal(main.ide, original);
   });
 
   it("releases the previous busy resource on renewal and leaves the new one to its own edge", () => {
     const service = {};
     const oldEdge = main.consumeBusySignal(service);
     const scanner = main.ensureProjectScanner();
-    const previous = { dispose: jasmine.createSpy("previous busy resource") };
+    const previous = { dispose: mock.fn() };
     scanner.busyProvider = previous;
     const currentEdge = main.consumeBusySignal(service);
     edges.push(oldEdge, currentEdge);
-    expect(previous.dispose).toHaveBeenCalledTimes(1);
-    const current = { dispose: jasmine.createSpy("current busy resource") };
+    assert.equal(previous.dispose.mock.callCount(), 1);
+    const current = { dispose: mock.fn() };
     scanner.busyProvider = current;
     oldEdge.dispose();
-    expect(current.dispose).not.toHaveBeenCalled();
+    assert.equal(current.dispose.mock.callCount(), 0);
     currentEdge.dispose();
-    expect(current.dispose).toHaveBeenCalledTimes(1);
+    assert.equal(current.dispose.mock.callCount(), 1);
   });
 });
