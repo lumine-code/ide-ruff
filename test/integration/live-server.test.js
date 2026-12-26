@@ -259,19 +259,18 @@ describe("ide-ruff native server", () => {
           { uri: plainUri, languageId: "python", version: 1, text: "missing_plain_name\n" },
         ],
       });
-      const deadline = Date.now() + 2000;
-      do {
-        if (
+      await globalThis.conditionPromise(
+        () =>
           reports
             .get(plainUri)
             ?.some((diagnostic) => diagnostic.message.includes("missing_plain_name")) &&
           reports
             .get(codeUri)
-            ?.some((diagnostic) => diagnostic.message.includes("missing_body_name"))
-        )
-          break;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      } while (Date.now() < deadline);
+            ?.some((diagnostic) => diagnostic.message.includes("missing_body_name")),
+        "both Ruff notebook diagnostics",
+        2000,
+        20,
+      );
       assert.equal(
         reports
           .get(plainUri)

@@ -187,18 +187,12 @@ describe("Ruff consumed service lifetime", () => {
     ]);
     try {
       const signal = await Promise.race([processStarted.promise, scanning]);
-      assert.deepEqual(
-        activeBusy.add.mock.calls.map((call) => call.arguments),
-        [["Scanning project with Ruff"]],
-      );
+      assert.deepEqual(globalThis.callArgs(activeBusy.add), [["Scanning project with Ruff"]]);
 
       current.dispose();
 
       assert.equal(activeBusy.dispose.mock.callCount(), 1);
-      assert.deepEqual(
-        fallbackBusy.add.mock.calls.map((call) => call.arguments),
-        [["Scanning project with Ruff"]],
-      );
+      assert.deepEqual(globalThis.callArgs(fallbackBusy.add), [["Scanning project with Ruff"]]);
       assert.equal(signal?.aborted, false);
     } finally {
       activeProcess.resolve("");

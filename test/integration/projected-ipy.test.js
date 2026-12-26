@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, mock, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const path = require("path");
 const { Range, Point } = require("lumine");
@@ -76,11 +75,7 @@ describe("Ruff shared IPython projection", () => {
     const project = register(projection);
     assert.equal(adapter.needsDocumentTransform(editor), true);
     assert.equal(await adapter.getDocumentProjection(editor), projection);
-    assert.ok(
-      project.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [editor, { signal: undefined }]),
-      ),
-    );
+    globalThis.assertCalledWith(project, editor, { signal: undefined });
     assert.throws(() => adapter.transformDocumentText(editor.getText(), { editor }));
   });
 

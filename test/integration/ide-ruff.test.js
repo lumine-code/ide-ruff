@@ -1,6 +1,5 @@
 const { describe, it, beforeEach, afterEach, mock } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const { resolver, serverContext } = require("../../spec/helpers/server-resolver");
 const path = require("path");
@@ -230,11 +229,7 @@ describe("ide-ruff adapter", () => {
       projection.mapEdits([{ oldRange: {}, newText: transformed }])[0].newText,
       snapshot.text,
     );
-    assert.ok(
-      project.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [editor, { signal: undefined }]),
-      ),
-    );
+    globalThis.assertCalledWith(project, editor, { signal: undefined });
 
     const pythonSource = "%timeit range(10)\n";
     assert.equal(

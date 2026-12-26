@@ -1,6 +1,5 @@
 const { describe, beforeEach, mock, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const specDirectory = require("node:path").resolve(__dirname, "../../spec");
 const { resolver } = require("../../spec/helpers/server-resolver");
 const fs = require("fs").promises;
@@ -89,10 +88,7 @@ describe("Ruff project scanner", () => {
         path: managed.binaryPath,
         version: managed.version,
       });
-      assert.deepEqual(
-        managedServer.mock.calls.map((call) => call.arguments),
-        [["ide-ruff"]],
-      );
+      assert.deepEqual(globalThis.callArgs(managedServer), [["ide-ruff"]]);
     } finally {
       edge.dispose();
     }
@@ -126,10 +122,7 @@ describe("Ruff project scanner", () => {
     });
     lumine.config.set("ide-ruff.serverPath", "");
     await assert.rejects(main.resolveScanServer(), { message: "Damaged installation" });
-    assert.deepEqual(
-      managedServer.mock.calls.map((call) => call.arguments),
-      [["ide-ruff"]],
-    );
+    assert.deepEqual(globalThis.callArgs(managedServer), [["ide-ruff"]]);
   });
 
   it("explains a missing client before trying a project scan", async (t) => {
@@ -228,14 +221,11 @@ describe("Ruff project scanner", () => {
     assert.equal(scanner.messages.length, 2);
     assert.equal(scanner.messages[1].location.cell, 2);
     assert.equal(scanner.notebookSnapshots.get(notebook), await fs.readFile(notebook, "utf8"));
-    assert.ok(
-      delegate.setAllMessages.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          scanner.messages,
-          { showProjectView: true },
-          scanner.notebookSnapshots,
-        ]),
-      ),
+    globalThis.assertCalledWith(
+      delegate.setAllMessages,
+      scanner.messages,
+      { showProjectView: true },
+      scanner.notebookSnapshots,
     );
   });
 
@@ -353,14 +343,11 @@ describe("Ruff project scanner", () => {
     await scanner.runScan(scanItems());
     assert.deepEqual(scanner.messages, []);
     assert.equal(scanner.notebookSnapshots.size, 0);
-    assert.ok(
-      delegate.setAllMessages.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          [],
-          { showProjectView: true },
-          scanner.notebookSnapshots,
-        ]),
-      ),
+    globalThis.assertCalledWith(
+      delegate.setAllMessages,
+      [],
+      { showProjectView: true },
+      scanner.notebookSnapshots,
     );
   });
 
@@ -543,8 +530,8 @@ describe("Ruff project scanner", () => {
     await scanner.runScan(scanItems());
     assert.equal(allEditors.mock.callCount(), 0);
     assert.deepEqual(
-      lookup.mock.calls
-        .map((call) => call.arguments)
+      globalThis
+        .callArgs(lookup)
         .filter(([, options]) => options?.exact)
         .map(([file]) => file),
       [first, openPath, second],
@@ -757,14 +744,7 @@ describe("Ruff project scanner", () => {
       );
     };
     await scanner.runScan(scanItems());
-    assert.ok(
-      notify.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          "Ruff project scan failed",
-          { detail: "invalid config" },
-        ]),
-      ),
-    );
+    globalThis.assertCalledWith(notify, "Ruff project scan failed", { detail: "invalid config" });
     assert.deepEqual(scanner.messages, [{ location: { file: "old.py" } }]);
     assert.equal(delegate.setAllMessages.mock.callCount(), 0);
   });
@@ -828,11 +808,7 @@ describe("Ruff project scanner", () => {
     const service = main.consumeBusySignal({ create: () => busy });
     fakeRuff(() => "");
     await scanner.runScan(scanItems());
-    assert.ok(
-      busy.add.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, ["Scanning project with Ruff"]),
-      ),
-    );
+    globalThis.assertCalledWith(busy.add, "Scanning project with Ruff");
     assert.equal(busy.dispose.mock.callCount(), 1);
     scanner.busyProvider = busy;
     service.dispose();
@@ -851,22 +827,14 @@ describe("Ruff project scanner", () => {
     };
     const edge = main.consumeIde(service);
     assert.equal(service.createProjectDiagnostics.mock.callCount(), 0);
-    assert.ok(
-      delegate.setAllMessages.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [[], undefined, main.scanNotebookSnapshots]),
-      ),
-    );
+    globalThis.assertCalledWith(delegate.setAllMessages, [], undefined, main.scanNotebookSnapshots);
     main.publishScanMessages([], undefined, new Map());
     assert.equal(service.createProjectDiagnostics.mock.callCount(), 0);
     const options = { showProjectView: true };
     const snapshots = new Map();
     main.publishScanMessages([], options, snapshots);
     assert.equal(service.createProjectDiagnostics.mock.callCount(), 1);
-    assert.ok(
-      coordinator.setAllMessages.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [[], options, snapshots]),
-      ),
-    );
+    globalThis.assertCalledWith(coordinator.setAllMessages, [], options, snapshots);
     main.publishScanMessages([]);
     assert.equal(service.createProjectDiagnostics.mock.callCount(), 1);
     edge.dispose();
@@ -876,11 +844,7 @@ describe("Ruff project scanner", () => {
     const snapshots = new Map([["clean.ipynb", "saved notebook"]]);
     scanner.notebookSnapshots = snapshots;
     main.publishScanMessages([], undefined, snapshots);
-    assert.ok(
-      delegate.setAllMessages.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [[], undefined, snapshots]),
-      ),
-    );
+    globalThis.assertCalledWith(delegate.setAllMessages, [], undefined, snapshots);
     const coordinator = {
       setAllMessages: mock.fn(),
       dispose: mock.fn(),
@@ -890,23 +854,11 @@ describe("Ruff project scanner", () => {
       createProjectDiagnostics: mock.fn(() => coordinator),
     };
     const edge = main.consumeIde(service);
-    assert.ok(
-      service.createProjectDiagnostics.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, ["ide-ruff", delegate]),
-      ),
-    );
-    assert.ok(
-      coordinator.setAllMessages.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [[], undefined, snapshots]),
-      ),
-    );
+    globalThis.assertCalledWith(service.createProjectDiagnostics, "ide-ruff", delegate);
+    globalThis.assertCalledWith(coordinator.setAllMessages, [], undefined, snapshots);
     edge.dispose();
     assert.equal(coordinator.dispose.mock.callCount(), 1);
-    assert.ok(
-      delegate.setAllMessages.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [[], undefined, snapshots]),
-      ),
-    );
+    globalThis.assertCalledWith(delegate.setAllMessages, [], undefined, snapshots);
   });
 
   it("passes cached scans to the IDE coordinator and restores raw results on edge loss", () => {
@@ -923,23 +875,11 @@ describe("Ruff project scanner", () => {
       createProjectDiagnostics: mock.fn(() => coordinator),
     };
     const edge = main.consumeIde(service);
-    assert.ok(
-      service.createProjectDiagnostics.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, ["ide-ruff", delegate]),
-      ),
-    );
-    assert.ok(
-      coordinator.setAllMessages.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [messages, undefined, notebookSnapshots]),
-      ),
-    );
+    globalThis.assertCalledWith(service.createProjectDiagnostics, "ide-ruff", delegate);
+    globalThis.assertCalledWith(coordinator.setAllMessages, messages, undefined, notebookSnapshots);
     edge.dispose();
     assert.equal(coordinator.dispose.mock.callCount(), 1);
-    assert.ok(
-      delegate.setAllMessages.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [messages, undefined, notebookSnapshots]),
-      ),
-    );
+    globalThis.assertCalledWith(delegate.setAllMessages, messages, undefined, notebookSnapshots);
   });
 
   it("retains notebook invalidations before the IDE edge disappears or reconnects", () => {
