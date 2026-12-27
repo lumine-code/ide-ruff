@@ -68,6 +68,27 @@ describe("Ruff consumed service lifetime", () => {
     });
   }
 
+  it("reads the surviving tree snapshot during another consumer's cleanup", () => {
+    const hub = new lumine.packages.serviceHub.constructor();
+    const earlier = { getSelectionSnapshot: () => ({ count: 1 }) };
+    const current = { getSelectionSnapshot: () => ({ count: 0 }) };
+    let observed;
+    try {
+      hub.consume("tree-view.selection", "^1", (provider) => ({
+        dispose() {
+          if (provider === current) observed = main.treeViewSelection;
+        },
+      }));
+      hub.consume("tree-view.selection", "^1", main.consumeTreeViewSelection.bind(main));
+      hub.provide("tree-view.selection", "1.0.0", earlier);
+      hub.provide("tree-view.selection", "1.0.0", current).dispose();
+      assert.equal(observed, earlier);
+      assert.equal(main.treeViewSelection, earlier);
+    } finally {
+      hub.clear();
+    }
+  });
+
   it("republishes the current scan snapshot to the previous live linter registry", () => {
     const earlier = {
       setAllMessages: mock.fn(),

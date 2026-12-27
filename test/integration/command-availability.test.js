@@ -17,14 +17,22 @@ describe("ide-ruff scan availability", () => {
     const result = ["/project"];
     roots.mock.mockImplementation(() => result);
     assert.equal(available("lint-projects"), true);
-    main.treeViewSelection = {
+    const selection = {
       getSelectionSnapshot: () => ({ count: 0 }),
       selectedPaths: mock.fn(),
     };
+    const registration = lumine.packages.serviceHub.provide(
+      "tree-view.selection",
+      "1.0.0",
+      selection,
+    );
+    t.after(() => registration.dispose());
     assert.equal(available("lint-selected"), false);
-    main.treeViewSelection.getSelectionSnapshot = () => ({ count: 1 });
+    selection.getSelectionSnapshot = () => ({ count: 1 });
     assert.equal(available("lint-selected"), true);
-    assert.equal(main.treeViewSelection.selectedPaths.mock.callCount(), 0);
+    assert.equal(selection.selectedPaths.mock.callCount(), 0);
+    registration.dispose();
+    assert.equal(available("lint-selected"), false);
     main.projectScanner = { controller: true, dispose() {} };
     assert.equal(available("lint-projects"), false);
     main.projectScanner = null;
