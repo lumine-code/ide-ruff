@@ -237,6 +237,50 @@ describe("Ruff consumed service lifetime", () => {
     assert.equal(main.ide, original);
   });
 
+  it("releases a rejected progress handle without retaining its registration", (t) => {
+    const scanner = main.ensureProjectScanner();
+    const failure = new Error("Cannot display progress");
+    const handle = {
+      add() {
+        throw failure;
+      },
+      dispose: t.mock.fn(),
+    };
+    scanner.showingProgress = true;
+
+    try {
+      assert.throws(
+        () => main.consumeBusySignal({ create: () => handle }),
+        (error) => error === failure,
+      );
+      assert.equal(handle.dispose.mock.callCount(), 1);
+      assert.equal(scanner.busyProvider, null);
+      assert.equal(main.busySignal, null);
+    } finally {
+      scanner.showingProgress = false;
+    }
+  });
+
+  it("does not start reporting through a busy service that is already retiring", () => {
+    const hub = new lumine.packages.serviceHub.constructor();
+    const earlier = {};
+    const latest = {};
+    let observed;
+    try {
+      hub.consume("busy-signal", "^1", (service) => ({
+        dispose() {
+          if (service === latest) observed = main.busySignal;
+        },
+      }));
+      hub.consume("busy-signal", "^1", main.consumeBusySignal.bind(main));
+      hub.provide("busy-signal", "1.0.0", earlier);
+      hub.provide("busy-signal", "1.0.0", latest).dispose();
+      assert.equal(observed, earlier);
+    } finally {
+      hub.clear();
+    }
+  });
+
   it("releases the previous busy resource on renewal and leaves the new one to its own edge", () => {
     const service = {};
     const oldEdge = main.consumeBusySignal(service);
